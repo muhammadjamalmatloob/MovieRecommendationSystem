@@ -1,0 +1,46 @@
+from sqlalchemy import Column, ForeignKey, Integer, VARCHAR, TIMESTAMP, Text, CheckConstraint
+from sqlalchemy.sql import func
+from database import Base
+
+class Users(Base):
+    __tablename__ = "users"
+
+    id = Column(Integer, primary_key=True)
+    username = Column(VARCHAR(50), unique=True, nullable=False)
+    password_hash = Column(VARCHAR(255), nullable=False)
+    email = Column(VARCHAR(255), nullable=False)
+    created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
+
+
+class Movies(Base):
+    __tablename__ = "movies"
+
+    id = Column(Integer, primary_key=True)
+    imdb_id = Column(VARCHAR(15), unique=True, nullable=True)
+    title = Column(Text, nullable=False)
+    release_year = Column(Integer, CheckConstraint("release_year >= 1888"), nullable=False)
+    runtime_minutes = Column(Integer, CheckConstraint("runtime_minutes > 0"), nullable=False)
+    created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
+
+
+class Genres(Base):
+    __tablename__ = "genres"
+
+    id = Column(Integer, primary_key=True)
+    name = Column(VARCHAR(50), unique=True, nullable=False)
+
+
+class MovieGenres(Base):
+    __tablename__ = "movie_genres"
+
+    movie_id = Column(Integer, ForeignKey("movies.id", ondelete="CASCADE"), primary_key=True)
+    genre_id = Column(Integer, ForeignKey("genres.id", ondelete="CASCADE"), primary_key=True)
+
+
+class UserWatchlists(Base):
+    __tablename__ = "user_watchlists"
+
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    movie_id = Column(Integer, ForeignKey("movies.id", ondelete="CASCADE"), primary_key=True)
+    added_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
+

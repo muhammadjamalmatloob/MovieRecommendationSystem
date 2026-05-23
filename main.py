@@ -1,0 +1,68 @@
+from fastapi import FastAPI, HTTPException, Depends, status
+from sqlalchemy.orm import Session
+
+from typing import Annotated
+
+from auth import get_current_user, get_db
+from database import engine, Base, SessionLocal
+import models
+import auth
+from schemas import MovieInsert, MovieResponse
+
+app = FastAPI()
+app.include_router(auth.router)
+models.Base.metadata.create_all(bind=engine)
+
+def get_db():
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+
+user_dependency = Annotated[Session, Depends(get_current_user)]
+db_dependency = Annotated[Session, Depends(get_db)]
+
+@app.get("/", status_code=status.HTTP_200_OK)
+async def user(user: user_dependency, db: db_dependency):
+    if user is None:
+        raise HTTPException(status_code=401, detail="Authentication failure.")
+    return {"user": user}
+
+@app.post("/insert_movie", status_code=status.HTTP_201_CREATED)
+async def insert_movie(movie: MovieInsert, user: user_dependency, db: db_dependency):
+    if not user:
+        raise HTTPException(status_code=401, detail="User not authorized.")    
+    if movie.imdb_id:
+        existing_movie = db.query(models.Movies).filter(models.Movies.imdb_id == movie.imdb_id).first()
+        if existing_movie:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="A movie with \"{movie.imdb_id}\" as its IMDb ID already exists."
+            )
+    new_movie = models.Movies(
+        imdb_id=movie.imdb_id,
+        title=movie.title,
+        release_year=movie.release_year,
+        runtime_minutes=movie.runtime_minutes
+    )
+    try:
+        db.add(new_movie)
+        db.commit()
+        return new_movie
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Internal server error."
+        )
+
+@app.get("/get_movie/{title}", response_model=MovieResponse)
+async def get_movie(title: str, user: user_dependency, db: db_dependency):
+    if not user:
+        raise HTTPException(status_code=401, detail="User not authorized.")
+    movie = db.query(models.Movies).filter(models.Movies.title == title).first()
+    if movie:
+        return movie
+    raise HTTPException(status_code=404, detail=f"\"{title}\" not found.")
+
