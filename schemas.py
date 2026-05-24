@@ -19,6 +19,8 @@ class MovieInsert(BaseModel):
     title: str
     release_year: int
     runtime_minutes: int
+    poster_url: str | None = None
+    trailer_url: str | None = None
 
 
 class MovieResponse(BaseModel):

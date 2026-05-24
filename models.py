@@ -21,6 +21,8 @@ class Movies(Base):
     release_year = Column(Integer, CheckConstraint("release_year >= 1888"), nullable=False)
     runtime_minutes = Column(Integer, CheckConstraint("runtime_minutes > 0"), nullable=False)
     created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
+    poster_url = Column(VARCHAR(255), nullable=True)
+    trailer_url = Column(VARCHAR(255), nullable=True)
 
 
 class Genres(Base):

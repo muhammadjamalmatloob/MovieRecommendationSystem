@@ -44,7 +44,9 @@ async def insert_movie(movie: MovieInsert, user: user_dependency, db: db_depende
         imdb_id=movie.imdb_id,
         title=movie.title,
         release_year=movie.release_year,
-        runtime_minutes=movie.runtime_minutes
+        runtime_minutes=movie.runtime_minutes,
+        poster_url=movie.poster_url,
+        trailer_url=movie.trailer_url
     )
     try:
         db.add(new_movie)
