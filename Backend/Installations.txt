@@ -1,0 +1,4 @@
+pip install neo4j
+pip install pymongo
+pip install dotenv
+pip install fastapi
