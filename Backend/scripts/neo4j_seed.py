@@ -3,9 +3,13 @@ import json
 import pandas as pd
 from neo4j import GraphDatabase
 from dotenv import load_dotenv  
+from pathlib import Path
 
+script_dir = Path(__file__).resolve().parent
+base_dir = script_dir.parent  
+env_path = base_dir / '.env'
 
-load_dotenv()
+load_dotenv(dotenv_path=env_path)
 
 NEO4J_URI = os.getenv("NEO4J_URI", "bolt://localhost:7687")
 NEO4J_USER = os.getenv("NEO4J_USER", "neo4j")
