@@ -5,13 +5,13 @@ from typing import Annotated
 
 from auth import get_current_user, get_db
 from database import engine, Base, SessionLocal
-import models
+import pgsql_models as pgsql_models
 import auth
-from schemas import MovieInsert, MovieResponse
+from pgsql_schemas import MovieInsert, MovieResponse
 
 app = FastAPI()
 app.include_router(auth.router)
-models.Base.metadata.create_all(bind=engine)
+pgsql_models.Base.metadata.create_all(bind=engine)
 
 def get_db():
     db = SessionLocal()
@@ -34,13 +34,13 @@ async def insert_movie(movie: MovieInsert, user: user_dependency, db: db_depende
     if not user:
         raise HTTPException(status_code=401, detail="User not authorized.")    
     if movie.imdb_id:
-        existing_movie = db.query(models.Movies).filter(models.Movies.imdb_id == movie.imdb_id).first()
+        existing_movie = db.query(pgsql_models.Movies).filter(pgsql_models.Movies.imdb_id == movie.imdb_id).first()
         if existing_movie:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="A movie with \"{movie.imdb_id}\" as its IMDb ID already exists."
             )
-    new_movie = models.Movies(
+    new_movie = pgsql_models.Movies(
         imdb_id=movie.imdb_id,
         title=movie.title,
         release_year=movie.release_year,
@@ -63,7 +63,7 @@ async def insert_movie(movie: MovieInsert, user: user_dependency, db: db_depende
 async def get_movie(title: str, user: user_dependency, db: db_dependency):
     if not user:
         raise HTTPException(status_code=401, detail="User not authorized.")
-    movie = db.query(models.Movies).filter(models.Movies.title == title).first()
+    movie = db.query(pgsql_models.Movies).filter(pgsql_models.Movies.title == title).first()
     if movie:
         return movie
     raise HTTPException(status_code=404, detail=f"\"{title}\" not found.")

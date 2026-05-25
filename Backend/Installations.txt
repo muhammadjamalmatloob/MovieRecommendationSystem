@@ -2,3 +2,12 @@ pip install neo4j
 pip install pymongo
 pip install dotenv
 pip install fastapi
+pip install uvicorn
+pip install sqlalchemy
+pip install psycopg2-binary
+pip install pandas
+pip install python-jose[cryptography]
+pip install python-multipart
+pip uninstall bcrypt
+pip install bcrypt==4.0.1
+pip install passlib

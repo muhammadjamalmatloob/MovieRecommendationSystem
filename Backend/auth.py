@@ -10,7 +10,7 @@ from datetime import datetime, timezone, timedelta
 
 from schemas import CreateUserRequest, Token
 from database import SessionLocal
-from models import Users
+from pgsql_models import Users
 
 router = APIRouter(
     prefix="/auth",

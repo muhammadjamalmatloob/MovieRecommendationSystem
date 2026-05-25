@@ -1,4 +1,4 @@
-from sqlalchemy import Column, ForeignKey, Integer, VARCHAR, TIMESTAMP, Text, CheckConstraint
+from sqlalchemy import Column, ForeignKey, Integer, REAL, VARCHAR, TIMESTAMP, Text, CheckConstraint
 from sqlalchemy.sql import func
 from database import Base
 
@@ -21,6 +21,8 @@ class Movies(Base):
     release_year = Column(Integer, CheckConstraint("release_year >= 1888"), nullable=False)
     runtime_minutes = Column(Integer, CheckConstraint("runtime_minutes > 0"), nullable=False)
     created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
+    review_count = Column(Integer, default=0)
+    avg_rating = Column(REAL, default=0)
     poster_url = Column(VARCHAR(255), nullable=True)
     trailer_url = Column(VARCHAR(255), nullable=True)
 
