@@ -1,6 +1,6 @@
 from sqlalchemy import Column, ForeignKey, Integer, REAL, VARCHAR, TIMESTAMP, Text, CheckConstraint
 from sqlalchemy.sql import func
-from database import Base
+from database.pgsql_database import Base
 
 class Users(Base):
     __tablename__ = "users"

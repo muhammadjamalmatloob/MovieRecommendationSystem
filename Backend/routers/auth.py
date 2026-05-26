@@ -8,9 +8,9 @@ from jose import jwt, JWTError
 
 from datetime import datetime, timezone, timedelta
 
-from schemas import CreateUserRequest, Token
-from database import SessionLocal
-from pgsql_models import Users
+from models.schemas import CreateUserRequest, Token
+from database.pgsql_database import SessionLocal
+from models.pgsql_models import Users
 
 router = APIRouter(
     prefix="/auth",
