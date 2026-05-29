@@ -1,6 +1,6 @@
 from fastapi import FastAPI, HTTPException, Depends, status
 from sqlalchemy.orm import Session
-
+from fastapi.middleware.cors import CORSMiddleware
 from typing import Annotated
 
 from auth import get_current_user, get_db
@@ -12,6 +12,21 @@ from pgsql_schemas import MovieInsert, MovieResponse
 app = FastAPI()
 app.include_router(auth.router)
 pgsql_models.Base.metadata.create_all(bind=engine)
+
+# ADD CORS MIDDLEWARE 
+app.add_middleware(
+    CORSMiddleware,
+    # Add both ports to the allowed origins list
+    allow_origins=[
+        "http://localhost:5173",
+        "http://localhost:5174"
+    ],  
+    allow_credentials=True,
+    allow_methods=["*"],                      
+    allow_headers=["*"],                      
+)
+
+app.include_router(auth.router)
 
 def get_db():
     db = SessionLocal()
