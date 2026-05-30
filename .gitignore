@@ -100,3 +100,8 @@ lerna-debug.log*
 *.sw?
 
 
+# =========================
+# instructions for agents
+# =========================
+
+agents.md
