@@ -17,11 +17,11 @@ NEO4J_PASSWORD = os.getenv("NEO4J_PASSWORD")
 NEO4J_AUTH = (NEO4J_USER, NEO4J_PASSWORD)
 
 
-MOVIES_CSV = "Dataset/movies_metadata.csv"
-CREDITS_CSV = "Dataset/credits.csv"
-KEYWORDS_CSV = "Dataset/keywords.csv"
-REVIEWS_CSV = "Dataset/reviews_with_metadata.csv" 
-REVIEW_LIKES_CSV = "Dataset/review_likes_dummy.csv"
+MOVIES_CSV = "D:/CS/4thsem/Material/AI_ADMS_Project/DataSet/movies_metadata.csv"
+CREDITS_CSV = "D:/CS/4thsem/Material/AI_ADMS_Project/DataSet/credits.csv"
+KEYWORDS_CSV = "D:/CS/4thsem/Material/AI_ADMS_Project/DataSet/keywords.csv"
+REVIEWS_CSV = "D:/CS/4thsem/Material/AI_ADMS_Project/DataSet/reviews_with_metadata.csv" 
+REVIEW_LIKES_CSV = "D:/CS/4thsem/Material/AI_ADMS_Project/DataSet/review_likes_dummy.csv"
 
 def safe_json_parse(val):
     if pd.isna(val) or not isinstance(val, str):
@@ -120,8 +120,15 @@ def seed_neo4j():
     print("Processing User-Review Identity Network...")
     df_r = pd.read_csv(REVIEWS_CSV)
     df_r.columns = [c.strip() for c in df_r.columns]
-    df_r['movieid'] = pd.to_numeric(df_r['movieId'], errors='coerce')
-    df_r = df_r.dropna(subset=['userId', 'movieId'])
+    
+    # **CRITICAL FIX**: Coerce sentiment_result to integer type (CSV reads as string)
+    df_r['sentiment_result'] = pd.to_numeric(df_r['sentiment_result'], errors='coerce')
+    df_r['movieId'] = pd.to_numeric(df_r['movieId'], errors='coerce')
+    df_r['userId'] = pd.to_numeric(df_r['userId'], errors='coerce')
+    df_r['review_id'] = pd.to_numeric(df_r['review_id'], errors='coerce')
+    
+    # Drop rows with any missing critical values
+    df_r = df_r.dropna(subset=['userId', 'movieId', 'sentiment_result', 'review_id'])
 
     review_core_cypher = """
     UNWIND $batch AS r
@@ -140,11 +147,13 @@ def seed_neo4j():
     batch = []
     with driver.session(database="moviedb") as session:
         for idx, row in df_r.iterrows():
-            sentiment_str = "Positive" if int(row['sentiment_result']) == 1 else "Negative"
+            # sentiment_result now safely numeric (0 or 1)
+            sentiment_val = int(row['sentiment_result']) if pd.notna(row['sentiment_result']) else 0
+            sentiment_str = "Positive" if sentiment_val == 1 else "Negative"
             star_rating = 5 if sentiment_str == "Positive" else 1
             
             batch.append({
-                "reviewId": int(idx),
+                "reviewId": int(row['review_id']),
                 "userId": int(row['userId']),
                 "movieId": int(row['movieId']),
                 "sentiment": sentiment_str,

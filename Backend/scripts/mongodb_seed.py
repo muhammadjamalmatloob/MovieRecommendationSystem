@@ -7,7 +7,7 @@ DB_NAME = "movie_db"
 COLLECTION_NAME = "reviews"
 # Replace this link with your own where you have placed the dataset I sent in whatsapp group(Dataset.zip)
 
-CSV_PATH = "Dataset/reviews_with_metadata.csv"
+CSV_PATH = "D:/CS/4thsem/Material/AI_ADMS_Project/DataSet/reviews_with_metadata.csv"
 
 def seed_mongodb():
     if not os.path.exists(CSV_PATH):
@@ -26,6 +26,19 @@ def seed_mongodb():
     print(f"Reading dataset from {CSV_PATH}...")
     df = pd.read_csv(CSV_PATH)
     df.columns = [col.strip() for col in df.columns]
+    
+    # **CRITICAL FIX**: Coerce all numeric columns from string to int
+    # CSV reads everything as string; explicit conversion prevents type errors
+    df['review_id'] = pd.to_numeric(df['review_id'], errors='coerce')
+    df['userId'] = pd.to_numeric(df['userId'], errors='coerce')
+    df['movieId'] = pd.to_numeric(df['movieId'], errors='coerce')
+    df['sentiment_result'] = pd.to_numeric(df['sentiment_result'], errors='coerce')
+    df['likes_count'] = pd.to_numeric(df['likes_count'], errors='coerce')
+    
+    # Drop corrupted rows where critical fields couldn't convert to numeric
+    df = df.dropna(subset=['review_id', 'userId', 'movieId', 'sentiment_result', 'likes_count'])
+    
+    print(f"Data validation: {len(df)} valid records out of original dataset")
 
     records = []
     for _, row in df.iterrows():
@@ -34,7 +47,7 @@ def seed_mongodb():
             "userId": int(row["userId"]),
             "movieId": int(row["movieId"]),
             "review_text": str(row["review"]),
-            "sentiment_result": int(row["sentiment_result"]), # 0: Negative, 1: Positive
+            "sentiment_result": int(row["sentiment_result"]),  # 0: Negative, 1: Positive
             "likes_count": int(row["likes_count"])
         })
 

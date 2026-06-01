@@ -3,11 +3,11 @@ from sqlalchemy.orm import Session
 from fastapi.middleware.cors import CORSMiddleware
 from typing import Annotated
 
-from auth import get_current_user, get_db
-from database import engine, Base, SessionLocal
-import pgsql_models as pgsql_models
-import auth
-from pgsql_schemas import MovieInsert, MovieResponse
+from routers.auth import get_current_user, get_db
+from database.pgsql_database import engine, Base, SessionLocal
+import models.pgsql_models as pgsql_models
+import routers.auth as auth
+from models.pgsql_schemas import MovieInsert, MovieResponse
 
 app = FastAPI()
 app.include_router(auth.router)
