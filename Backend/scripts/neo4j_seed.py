@@ -17,11 +17,11 @@ NEO4J_PASSWORD = os.getenv("NEO4J_PASSWORD")
 NEO4J_AUTH = (NEO4J_USER, NEO4J_PASSWORD)
 
 
-MOVIES_CSV = "D:/CS/4thsem/Material/AI_ADMS_Project/DataSet/movies_metadata.csv"
-CREDITS_CSV = "D:/CS/4thsem/Material/AI_ADMS_Project/DataSet/credits.csv"
-KEYWORDS_CSV = "D:/CS/4thsem/Material/AI_ADMS_Project/DataSet/keywords.csv"
-REVIEWS_CSV = "D:/CS/4thsem/Material/AI_ADMS_Project/DataSet/reviews_with_metadata.csv" 
-REVIEW_LIKES_CSV = "D:/CS/4thsem/Material/AI_ADMS_Project/DataSet/review_likes_dummy.csv"
+MOVIES_CSV = os.getenv("MOVIES_CSV")
+CREDITS_CSV = os.getenv("CREDITS_CSV")
+KEYWORDS_CSV = os.getenv("KEYWORDS_CSV")
+REVIEWS_CSV = os.getenv("REVIEWS_CSV")
+REVIEW_LIKES_CSV = os.getenv("REVIEW_LIKES_CSV")
 
 def safe_json_parse(val):
     if pd.isna(val) or not isinstance(val, str):
