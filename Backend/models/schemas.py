@@ -1,4 +1,4 @@
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel
 
 from datetime import datetime
 from typing import Optional
@@ -7,7 +7,7 @@ class CreateUserRequest(BaseModel):
     first_name: str
     second_name: str
     username: str
-    email: EmailStr
+    email: str
     password: str
     confirm_password: str
     profile: Optional[str] = None
