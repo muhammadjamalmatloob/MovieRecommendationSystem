@@ -6,8 +6,8 @@ import random
 
 
 from auth import get_current_user
-from database.mongo import get_mongo_reviews
-from database.neo4j import get_neo4j_session
+from database.mongodb_database import get_mongo_reviews
+from database.neo4j_database import get_neo4j_session
 from models.mongo_schemas import ReviewCreate, ReviewUpdate
 
 
