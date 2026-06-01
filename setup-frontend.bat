@@ -16,58 +16,63 @@ echo ========================================================
 echo.
 
 REM Check if Node.js is installed
-node --version >nul 2>&1
+echo [1/3] Checking Node.js...
+node --version
 if errorlevel 1 (
     echo ERROR: Node.js is not installed or not in PATH
     echo Please install Node.js 16+ from https://nodejs.org
     pause
     exit /b 1
 )
-
-echo [1/3] Node.js version check: OK
-node --version
+echo.
 
 REM Check if npm is installed
-npm --version >nul 2>&1
+echo [2/3] Checking npm...
+npm --version
 if errorlevel 1 (
     echo ERROR: npm is not installed or not in PATH
     pause
     exit /b 1
 )
-
-echo npm version:
-npm --version
 echo.
 
 REM Navigate to Frontend directory (CASE SENSITIVE: Frontend not frontend)
+echo [3/3] Setting up Frontend directory...
 cd Frontend
 if errorlevel 1 (
     echo ERROR: Could not navigate to Frontend directory
     pause
     exit /b 1
 )
+echo.
 
-echo [2/3] Cleaning previous installations...
+echo Cleaning previous installations...
 if exist node_modules (
-    echo Removing existing node_modules...
-    rmdir /s /q node_modules >nul 2>&1
+    echo Removing node_modules (this may take a moment)...
+    rmdir /s /q node_modules
+    echo ✓ Cleaned node_modules
 )
 if exist package-lock.json (
     echo Removing package-lock.json...
-    del package-lock.json >nul 2>&1
+    del package-lock.json
+    echo ✓ Cleaned package-lock.json
 )
 echo.
 
 REM Install dependencies
-echo [3/3] Installing dependencies from package.json...
-call npm install
+echo Installing npm dependencies...
+echo Please wait, this may take 2-5 minutes...
+echo.
+npm install
 if errorlevel 1 (
+    echo.
     echo ERROR: Failed to install npm dependencies
+    echo Try running: npm cache clean --force
     pause
     exit /b 1
 )
-echo Dependencies installed successfully
 echo.
+echo ✓ Dependencies installed successfully!
 
 echo ========================================================
 echo  Frontend Setup Complete!
