@@ -11,7 +11,7 @@ base_dir = script_dir.parent
 env_path = base_dir / '.env'
 load_dotenv()
 
-URL_DATABASE = os.getenv("URL_DATABASE")
+URL_DATABASE = os.getenv("DATABASE_URL")
 
 engine = create_engine(URL_DATABASE)
 
