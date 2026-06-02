@@ -1,15 +1,17 @@
-import { Routes, Route, Navigate } from "react-router-dom";
-import SignupPage from "./components/Signup/SignupPage";
-import SigninPage from "./components/Signup/SigninPage"; // Ensure path matches your file
-
+import { useMemo, useRef, useState } from "react";
+import { Navigate, Route, Routes } from "react-router-dom";
+import { FiFilm as Film, FiPlay as Play, FiPlus as Plus, FiSearch as Search, FiStar as Star, FiUserPlus as UserPlus, FiUsers as Users, FiX as X } from "react-icons/fi";
+import SignupPage from "./components/Signup/SignupPage.jsx";
+import SigninPage from "./components/Signup/SigninPage.jsx";
+import SentixApp from "./components/Sentix/SentixApp";
+import "./App.css";
 function App() {
   return (
     <Routes>
-      {/* Root path defaults to signup */}
-      <Route path="/" element={<Navigate to="/login" replace />} />
-
+      <Route path="/" element={<SentixApp />} />
       <Route path="/signup" element={<SignupPage />} />
       <Route path="/login" element={<SigninPage />} />
+      <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );
 }
