@@ -6,9 +6,13 @@ class Users(Base):
     __tablename__ = "users"
 
     id = Column(Integer, primary_key=True)
+    first_name = Column(VARCHAR(50), nullable=False)
+    second_name = Column(VARCHAR(50), nullable=False)
     username = Column(VARCHAR(50), unique=True, nullable=False)
     password_hash = Column(VARCHAR(255), nullable=False)
     email = Column(VARCHAR(255), nullable=False)
+    friends = Column(Integer, default=0)
+    profile = Column(VARCHAR(255), default=None)
     created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
 
 
