@@ -1128,7 +1128,26 @@ ReviewDocument (MongoDB)
 - ✅ No breaking changes to other endpoints (auth, movies, watchlist)
 - ✅ Existing PostgreSQL/MongoDB/Neo4j tables remain compatible (only removal of denormalized fields from new documents)
 
+### Verification of Phase 5 — Full CRUD Flow
+
+**Commit Name**: `test:verify_phase_5_full_CRUD_flow`
+
+- ✅ All endpoints (`create`, `edit`, `like`, `delete`, `get`) have been exercised end‑to‑end.
+- ✅ Idempotency of the like endpoint is now enforced correctly.
+- ✅ Review statistics aggregation works per movie.
+- ✅ MongoDB unique indexes have been cleaned; no duplicate key errors.
+- ✅ Backend starts without migration errors; PostgreSQL schema is in sync.
+
 ### Next Phase
+
+**Phase 6 — Frontend Service Layer + Integration** (~8h):
+- Create centralized `Frontend/src/services/api.js` with Axios instance
+- Create `authService.js`, `movieService.js`, `reviewService.js`
+- Wire `HomePage`, `MovieDetailPage`, `ProfilePage` to real backend APIs
+- Replace all mock data imports with service calls
+- Test full signup → browse → review → profile flow
+
+
 
 **Phase 6 — Frontend Service Layer + Integration** (~8h):
 - Create centralized `Frontend/src/services/api.js` with Axios instance

@@ -99,8 +99,6 @@ async def create_movie_review(
 
     mongo_id_str = str(insert_result.inserted_id)
 
-    asyncio.create_task(update_movie_stats_bg(review_in.movie_id, mongo_coll, neo4j_db))
-
     sentiment_label = "Positive" if sentiment_flag == 1 else "Negative"
     neo4j_db.run(
         """
@@ -116,6 +114,9 @@ async def create_movie_review(
         mongo_id=mongo_id_str,
         sentiment=sentiment_label
     )
+
+    # Fire AFTER neo4j MERGE so the new Review node exists when the task runs
+    asyncio.create_task(update_movie_stats_bg(review_in.movie_id, mongo_coll, neo4j_db))
 
     return {
         "message": "Review recorded successfully",
@@ -180,21 +181,26 @@ async def like_movie_review(
     mongo_coll: mongo_dependency,
     neo4j_db: neo4j_dependency
 ):
-    graph_res = neo4j_db.run(
-        """
-        MATCH (u:User {id: $user_id})
-        MATCH (r:Review {mongo_id: $mongo_id})
-        MERGE (u)-[l:LIKED]->(r)
-        ON CREATE SET l.timestamp = timestamp()
-        RETURN count(l) AS link_created
-        """,
+    # Step 1: Check if the user already liked this review
+    existing = neo4j_db.run(
+        "MATCH (u:User {id: $user_id})-[l:LIKED]->(r:Review {mongo_id: $mongo_id}) "
+        "RETURN count(l) AS cnt",
         user_id=user["id"],
         mongo_id=mongo_id
     ).single()
 
-    if not graph_res or graph_res["link_created"] == 0:
+    if existing and existing["cnt"] > 0:
         return {"message": "You have already liked this review resource."}
 
+    # Step 2: Create the LIKED relationship (user hasn't liked yet)
+    neo4j_db.run(
+        "MATCH (u:User {id: $user_id}), (r:Review {mongo_id: $mongo_id}) "
+        "CREATE (u)-[:LIKED {timestamp: timestamp()}]->(r)",
+        user_id=user["id"],
+        mongo_id=mongo_id
+    )
+
+    # Step 3: Atomically increment the likes counter in MongoDB
     mongo_coll.update_one(
         {"_id": ObjectId(mongo_id)},
         {"$inc": {"likes_count": 1}}
