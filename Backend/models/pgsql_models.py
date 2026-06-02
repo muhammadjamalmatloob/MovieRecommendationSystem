@@ -1,4 +1,4 @@
-from sqlalchemy import Column, ForeignKey, Integer, REAL, VARCHAR, TIMESTAMP, Text, CheckConstraint, UniqueConstraint
+from sqlalchemy import Column, ForeignKey, Integer, REAL, VARCHAR, TIMESTAMP, Text, CheckConstraint, Date, UniqueConstraint
 from sqlalchemy.sql import func
 from database.pgsql_database import Base
 
@@ -22,12 +22,19 @@ class Movies(Base):
     id = Column(Integer, primary_key=True)
     imdb_id = Column(VARCHAR(15), unique=True, nullable=True)
     title = Column(Text, nullable=False)
-    release_year = Column(Integer, CheckConstraint("release_year >= 1888"), nullable=False)
-    review_count = Column(Integer, default=0)
+    tagline = Column(Text, nullable=True)
+    overview = Column(Text, nullable=True)
+    release_date = Column(Date, nullable=True)
     runtime_minutes = Column(Integer, CheckConstraint("runtime_minutes > 0"), nullable=False)
-    avg_rating = Column(REAL, default=0)
+    language = Column(VARCHAR(50), default="English")  
+    review_count = Column(Integer, default=0)
+    avg_rating = Column(REAL, default=0.0)
     poster_url = Column(VARCHAR(255), nullable=True)
     trailer_url = Column(VARCHAR(255), nullable=True)
+    director = Column(Text, nullable=True)
+    writers = Column(Text, nullable=True)
+    actors = Column(Text, nullable=True)
+    studios = Column(Text, nullable=True)
 
 
 class Genres(Base):
