@@ -44,7 +44,7 @@ async def create_user(db: db_dependency, create_user_request: CreateUserRequest)
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Password and confirmation must match."
         )
-    if "@" not in create_user_request.email or ".com" not in create_user_request.email:
+    if "@" not in create_user_request.email:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid email address."
