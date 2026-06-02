@@ -55,6 +55,19 @@ export default function SigninPage() {
       localStorage.setItem("access_token", data.access_token);
       localStorage.setItem("token_type", data.token_type);
 
+      try {
+        const cached = JSON.parse(localStorage.getItem("sentix_user_profile") || "{}");
+        localStorage.setItem(
+          "sentix_user_profile",
+          JSON.stringify({
+            ...cached,
+            username: credentials.username,
+          }),
+        );
+      } catch {
+        // ignore cache merge errors
+      }
+
       alert("Welcome back to Sentix! Redirecting to your feed...");
       window.location.href = "/"; 
 
