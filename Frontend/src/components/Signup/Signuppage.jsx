@@ -51,7 +51,7 @@ export default function SignupPage() {
           password: formData.password,
           confirm_password: formData.confirmPassword,
           first_name: formData.firstName.trim(),
-          last_name: formData.lastName.trim(),
+          second_name: formData.lastName.trim(),
         }),
       });
 

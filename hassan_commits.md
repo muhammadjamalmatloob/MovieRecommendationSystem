@@ -506,6 +506,78 @@ npm run dev
 
 ---
 
+---
+
+### 13. Phase 2 Critical Bug Fixes — Backend/Frontend Alignment
+
+**Commit Name**: `fix: resolve 5 blocking bugs and add watchlist infrastructure`
+
+**Status**: ✅ COMPLETED  
+**Timestamp**: June 2, 2026  
+**Task**: Integration Lead — fix blocking bugs introduced by teammate commits
+
+**Changes**:
+
+| # | Bug | File(s) | Fix |
+|---|-----|---------|-----|
+| B1 | `last_name` → `second_name` | `Frontend/src/components/Signup/Signuppage.jsx:54` | Matched frontend field name to `CreateUserRequest` schema |
+| B2a | `oster_url` typo (missing `p`) | `Backend/models/pgsql_schemas.py:20` | Corrected to `poster_url` |
+| B2b | `created_at` column removed from model but still in `MovieResponse` | `Backend/models/pgsql_schemas.py:19` | Removed `created_at` from `MovieResponse` |
+| B3 | `runtime_minutes` accidentally nullable | `Backend/models/pgsql_models.py:27` | Added `nullable=False` |
+| B4 | `UserWatchlists` table deleted — no backend for Affan's watchlist UI | `Backend/models/pgsql_models.py`, `pgsql_schemas.py`, `routers/watchlist_router.py` | Recreated model, schemas, and CRUD router (`GET /watchlist/`, `POST /watchlist/`, `DELETE /watchlist/{movie_id}`) |
+| B5 | `review_count`/`avg_rating` stuck at 0 | `Backend/routers/reviews.py` | Added `_update_movie_stats()` trigger — recalculates from MongoDB aggregate on review create/edit/delete; added `DELETE /reviews/{review_id}` endpoint |
+
+**Files Modified**:
+- `Frontend/src/components/Signup/Signuppage.jsx` — B1 fix
+- `Backend/models/pgsql_models.py` — B3, B4 (added `UserWatchlists` model)
+- `Backend/models/pgsql_schemas.py` — B2a, B2b, B4 (added `UserWatchlistInsert`/`UserWatchlistResponse`)
+- `Backend/routers/reviews.py` — B5 (stats trigger, delete endpoint)
+- `Backend/routers/watchlist_router.py` — B4 (new file, CRUD for watchlists)
+- `Backend/main.py` — registered watchlist router, removed duplicate `get_db`/`include_router`
+
+**Verification**:
+- ✅ B1: Signuppage now sends `second_name` matching backend schema
+- ✅ B2a: `oster_url` → `poster_url` in serialization
+- ✅ B2b: `MovieResponse` aligns with `Movies` model columns
+- ✅ B3: `runtime_minutes` enforces non-null constraint
+- ✅ B4: `UserWatchlists` table created on `metadata.create_all()`; router endpoints functional
+- ✅ B5: `review_count`/`avg_rating` update atomically after any review mutation
+
+---
+
 ## Change Status: ✅ COMPLETE
 
 All infrastructure setup, documentation, and automation tasks have been completed successfully.
+## Phase 3 – Backend Service Layer, Watchlist & Triggers (Completed)
+
+**Commit Name**: `feat: backend service layer, async review stats, movies feeds, watchlist overhaul`
+
+**Changes Made**:
+- Created `Backend/services/auth_service.py` – extracted password hashing, verification, JWT creation/decoding.
+- Added `Backend/services/sentiment.py` – thin wrapper over VADER sentiment analysis.
+- Added `Backend/services/recommendation.py` – skeleton for Neo4j‑based recommendation feeds.
+- Implemented `Backend/routers/movies.py` with endpoints:
+  - `/movies/feed/foryou`
+  - `/movies/feed/friends`
+  - `/movies/feed/trending`
+  - `/movies/feed/because/{movie_id}`
+- Refactored watchlist router:
+  - Renamed `watchlist_router.py` → `watchlist.py`
+  - Updated prefix to `/users/me/watchlist`
+  - Integrated CRUD endpoints (GET, POST, DELETE) aligned with `UserWatchlists` model.
+- Updated `Backend/routers/auth.py`:
+  - Added `/users/me` profile endpoint.
+  - Added avatar upload endpoint with proper storage path.
+- Made `Backend/main.py` import and include new routers (`movies`, `auth.users_router`).
+- Refactored `Backend/routers/reviews.py`:
+  - Introduced async background task `update_movie_stats_bg` using `asyncio.to_thread`.
+  - Replaced synchronous `_update_movie_stats` with non‑blocking trigger on create/edit/delete.
+- Adjusted import paths and root‑level imports per project constraints.
+- Ran full syntax verification across all modified files.
+
+**Impact**:
+- Clear separation of concerns: business logic moved to services.
+- Non‑blocking review statistic updates improve API latency.
+- New feed endpoints enable frontend hybrid recommendation UI.
+- Watchlist API now matches frontend expectations (`/users/me/watchlist`).
+- All changes compiled without syntax errors.

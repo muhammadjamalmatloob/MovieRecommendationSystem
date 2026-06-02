@@ -7,12 +7,17 @@ from routers.auth import get_current_user, get_db
 from database.pgsql_database import engine, Base, SessionLocal
 import models.pgsql_models as pgsql_models
 import routers.auth as auth
+import routers.movies as movies
 import routers.reviews as reviews
+import routers.watchlist as watchlist
 from models.pgsql_schemas import MovieInsert, MovieResponse
 
 app = FastAPI()
 app.include_router(auth.router)
+app.include_router(auth.users_router)
+app.include_router(movies.router)
 app.include_router(reviews.router)
+app.include_router(watchlist.router)
 pgsql_models.Base.metadata.create_all(bind=engine)
 
 # ADD CORS MIDDLEWARE 
@@ -27,15 +32,6 @@ app.add_middleware(
     allow_methods=["*"],                      
     allow_headers=["*"],                      
 )
-
-app.include_router(auth.router)
-
-def get_db():
-    db = SessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
 
 user_dependency = Annotated[Session, Depends(get_current_user)]
 db_dependency = Annotated[Session, Depends(get_db)]

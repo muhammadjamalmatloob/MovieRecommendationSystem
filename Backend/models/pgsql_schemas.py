@@ -16,6 +16,15 @@ class MovieResponse(BaseModel):
     title: str
     release_year: int
     runtime_minutes: int
-    created_at: datetime
-    oster_url: str | None = None
+    poster_url: str | None = None
     trailer_url: str | None = None
+
+
+class UserWatchlistInsert(BaseModel):
+    movie_id: int
+
+
+class UserWatchlistResponse(BaseModel):
+    user_id: int
+    movie_id: int
+    added_at: datetime

@@ -1,4 +1,4 @@
-from sqlalchemy import Column, ForeignKey, Integer, REAL, VARCHAR, TIMESTAMP, Text, CheckConstraint
+from sqlalchemy import Column, ForeignKey, Integer, REAL, VARCHAR, TIMESTAMP, Text, CheckConstraint, UniqueConstraint
 from sqlalchemy.sql import func
 from database.pgsql_database import Base
 
@@ -24,7 +24,7 @@ class Movies(Base):
     title = Column(Text, nullable=False)
     release_year = Column(Integer, CheckConstraint("release_year >= 1888"), nullable=False)
     review_count = Column(Integer, default=0)
-    runtime_minutes = Column(Integer, CheckConstraint("runtime_minutes > 0"))
+    runtime_minutes = Column(Integer, CheckConstraint("runtime_minutes > 0"), nullable=False)
     avg_rating = Column(REAL, default=0)
     poster_url = Column(VARCHAR(255), nullable=True)
     trailer_url = Column(VARCHAR(255), nullable=True)
@@ -44,5 +44,11 @@ class MovieGenres(Base):
     genre_id = Column(Integer, ForeignKey("genres.id", ondelete="CASCADE"), primary_key=True)
 
 
+class UserWatchlists(Base):
+    __tablename__ = "user_watchlists"
+
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    movie_id = Column(Integer, ForeignKey("movies.id", ondelete="CASCADE"), primary_key=True)
+    added_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
 
 
