@@ -9,9 +9,9 @@ from dotenv import load_dotenv
 script_dir = Path(__file__).resolve().parent
 base_dir = script_dir.parent  
 env_path = base_dir / '.env'
-load_dotenv()
+load_dotenv(dotenv_path=env_path)
 
-URL_DATABASE = os.getenv("URL_DATABASE")
+URL_DATABASE = os.getenv("DATABASE_URL")
 
 engine = create_engine(URL_DATABASE)
 

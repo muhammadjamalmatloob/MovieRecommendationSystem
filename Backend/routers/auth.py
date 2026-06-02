@@ -44,16 +44,33 @@ async def create_user(db: db_dependency, create_user_request: CreateUserRequest)
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Password and confirmation must match."
         )
-    if "@" not in create_user_request.email or ".com" not in create_user_request.email:
+    if "@" not in create_user_request.email:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid email address."
         )
+    existing_user = db.query(Users).filter(
+        (Users.username == create_user_request.username) | 
+        (Users.email == create_user_request.email)
+    ).first()
+    
+    if existing_user:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Username or Email already registered."
+        )
+
+    avatar_link = create_user_request.profile.strip() if create_user_request.profile_url else None
+
     new_user = Users(
-        username=create_user_request.username,
+        first_name=create_user_request.first_name.strip(),
+        second_name=create_user_request.second_name.strip(),
+        username=create_user_request.username.strip(),
         password_hash=bcrypt_context.hash(create_user_request.password),
-        email=create_user_request.email
+        email=create_user_request.email,
+        profile=avatar_link  
     )
+
     db.add(new_user)
     db.commit()
     return new_user

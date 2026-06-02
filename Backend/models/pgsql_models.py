@@ -6,9 +6,13 @@ class Users(Base):
     __tablename__ = "users"
 
     id = Column(Integer, primary_key=True)
+    first_name = Column(VARCHAR(50), nullable=False)
+    second_name = Column(VARCHAR(50), nullable=False)
     username = Column(VARCHAR(50), unique=True, nullable=False)
     password_hash = Column(VARCHAR(255), nullable=False)
     email = Column(VARCHAR(255), nullable=False)
+    friends = Column(Integer, default=0)
+    profile = Column(VARCHAR(255), default=None)
     created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
 
 
@@ -19,9 +23,8 @@ class Movies(Base):
     imdb_id = Column(VARCHAR(15), unique=True, nullable=True)
     title = Column(Text, nullable=False)
     release_year = Column(Integer, CheckConstraint("release_year >= 1888"), nullable=False)
-    runtime_minutes = Column(Integer, CheckConstraint("runtime_minutes > 0"), nullable=False)
-    created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
     review_count = Column(Integer, default=0)
+    runtime_minutes = Column(Integer, CheckConstraint("runtime_minutes > 0"))
     avg_rating = Column(REAL, default=0)
     poster_url = Column(VARCHAR(255), nullable=True)
     trailer_url = Column(VARCHAR(255), nullable=True)
@@ -41,10 +44,5 @@ class MovieGenres(Base):
     genre_id = Column(Integer, ForeignKey("genres.id", ondelete="CASCADE"), primary_key=True)
 
 
-class UserWatchlists(Base):
-    __tablename__ = "user_watchlists"
 
-    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
-    movie_id = Column(Integer, ForeignKey("movies.id", ondelete="CASCADE"), primary_key=True)
-    added_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
 
