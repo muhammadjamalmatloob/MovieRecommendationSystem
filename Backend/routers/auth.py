@@ -60,7 +60,7 @@ async def create_user(db: db_dependency, create_user_request: CreateUserRequest)
             detail="Username or Email already registered."
         )
 
-    avatar_link = create_user_request.profile.strip() if create_user_request.profile_url else None
+    avatar_link = create_user_request.profile.strip() if create_user_request.profile else None
 
     new_user = Users(
         first_name=create_user_request.first_name.strip(),

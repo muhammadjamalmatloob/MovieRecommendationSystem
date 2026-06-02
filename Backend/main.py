@@ -7,10 +7,12 @@ from routers.auth import get_current_user, get_db
 from database.pgsql_database import engine, Base, SessionLocal
 import models.pgsql_models as pgsql_models
 import routers.auth as auth
+import routers.reviews as reviews
 from models.pgsql_schemas import MovieInsert, MovieResponse
 
 app = FastAPI()
 app.include_router(auth.router)
+app.include_router(reviews.router)
 pgsql_models.Base.metadata.create_all(bind=engine)
 
 # ADD CORS MIDDLEWARE 
