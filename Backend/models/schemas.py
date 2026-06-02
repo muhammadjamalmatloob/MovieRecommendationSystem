@@ -16,4 +16,15 @@ class CreateUserRequest(BaseModel):
 class Token(BaseModel):
     access_token: str
     token_type: str
+    profile: Optional[str] = None
+
+
+class UserResponse(BaseModel):
+    id: int
+    first_name: str
+    second_name: str
+    username: str
+    email: str
+    profile: Optional[str] = None
+    created_at: Optional[datetime] = None
 

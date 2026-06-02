@@ -581,3 +581,145 @@ All infrastructure setup, documentation, and automation tasks have been complete
 - New feed endpoints enable frontend hybrid recommendation UI.
 - Watchlist API now matches frontend expectations (`/users/me/watchlist`).
 - All changes compiled without syntax errors.
+
+---
+
+## Phase 4 – Centralized Configuration via `pydantic-settings` (Completed)
+
+**Commit Name**: `refactor:centralize_configuration_with_pydantic-settings,eliminate_os.getenv_calls`
+
+**Status**: ✅ COMPLETED  
+**Timestamp**: June 2, 2026  
+**Duration**: ~1.5 hours  
+**Objective**: Replace all scattered `os.getenv()` calls with a typed, validated `Settings` object; single source of truth for all environment variables.
+
+### Problems Resolved
+
+| Problem | Files Affected | Solution |
+|---------|----------------|----------|
+| **P1: Scattered env loading** | All 4 database modules + `auth_service.py` | Centralized in `Backend/core/config.py` via `pydantic-settings` |
+| **P2: Duplicate `load_dotenv()` calls** | `pgsql_database.py`, `neo4j_database.py` | Single load in `Settings` initialization |
+| **P3: No type validation on env vars** | All database/auth modules | Pydantic validates types and provides defaults |
+| **P4: Hardcoded defaults scattered** | `mongodb_database.py` (MongoDB URI), `auth_service.py` (SECRET_KEY) | Centralized in `Settings` class with sensible defaults |
+| **P5: Duplicate `get_db()` implementations** | `routers/auth.py`, `routers/reviews.py`, `routers/watchlist.py` | Unified via imported `SessionLocal` from `pgsql_database` |
+| **P6: Missing `UserResponse` schema** | `models/schemas.py` imported by `routers/auth.py` | Added complete `UserResponse` schema for `/users/me` endpoint |
+
+### Files Created
+
+| File | Purpose | Status |
+|------|---------|--------|
+| `Backend/core/__init__.py` | Package marker | ✅ Created (empty) |
+| `Backend/core/config.py` | Centralized `Settings` class | ✅ Created (30 lines) |
+
+### Files Modified
+
+| File | Changes | Significance |
+|------|---------|-------------|
+| **`Backend/requirements.txt`** | Added `pydantic-settings==2.0.0` pinned version | Ensures compatibility with `pydantic==2.5.0` for FastAPI 0.104.1 |
+| **`Backend/database/pgsql_database.py`** | Removed: `load_dotenv()`, `Path` operations, `os.getenv()`. Added: `from core.config import settings` | Single source of truth; no more env variable leakage across files |
+| **`Backend/database/mongodb_database.py`** | Removed: `os.getenv()` calls with inline defaults. Added: `from core.config import settings` | MongoDB URI + DB name now validated; consistent with PostgreSQL pattern |
+| **`Backend/database/neo4j_database.py`** | Removed: `load_dotenv()`, `os.getenv()` calls, path management. Added: `from core.config import settings` | Neo4j credentials centralized; validation error handling unified |
+| **`Backend/services/auth_service.py`** | Removed: hardcoded `SECRET_KEY = "qwertyuiop1234567890"`, `ALGORITHM = "HS256"`. Added: `from core.config import settings` | JWT configuration now environment-driven; injectable for testing |
+| **`Backend/models/schemas.py`** | Added: `UserResponse` schema with fields (id, first_name, second_name, username, email, profile, created_at) | Fixes import error in `auth.py`; enables `/users/me` endpoint |
+
+### Deployment Impact
+
+**Before Phase 4:**
+```python
+# Scattered across 5 files — hard to maintain
+MONGO_URI = os.getenv("MONGO_URI", "mongodb://localhost:27017/")  # mongodb_database.py
+NEO4J_PASSWORD = os.getenv("NEO4J_PASSWORD")  # neo4j_database.py
+SECRET_KEY = "qwertyuiop1234567890"  # auth_service.py (hardcoded)
+URL_DATABASE = os.getenv("URL_DATABASE")  # pgsql_database.py
+```
+
+**After Phase 4:**
+```python
+# Single validated source — Backend/core/config.py
+from core.config import settings
+
+print(settings.MONGO_URI)  # from .env, type-checked
+print(settings.SECRET_KEY)  # from .env or default
+print(settings.URL_DATABASE)  # required, raises error if missing
+```
+
+### Configuration Structure
+
+**`Backend/core/config.py`** (Settings class):
+```python
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore"
+    )
+    
+    URL_DATABASE: str                              # Required (no default)
+    MONGO_URI: str = "mongodb://localhost:27017/"  # Optional w/ default
+    MONGO_DB_NAME: str = "movie_db"                # Optional w/ default
+    NEO4J_URI: str = "bolt://localhost:7687"       # Optional w/ default
+    NEO4J_USER: str = "neo4j"                      # Optional w/ default
+    NEO4J_PASSWORD: str = ""                       # Required (empty = error)
+    SECRET_KEY: str = "qwertyuiop1234567890"       # Optional w/ default
+    ALGORITHM: str = "HS256"                       # Optional w/ default
+    JWT_EXPIRY_MINUTES: int = 20                   # New — future use
+```
+
+### Verification Steps Performed
+
+✅ **Step 1: Dependency Installation**
+- Added `pydantic-settings==2.0.0` to `requirements.txt`
+- Pinned `pydantic==2.5.0` for FastAPI 0.104.1 compatibility
+- Resolved version conflicts (`pydantic-settings` requires `pydantic>=2.0`)
+
+✅ **Step 2: Backend Startup**
+- `uvicorn main:app --reload` starts without errors
+- Application startup complete message observed
+- No `os.getenv` import errors
+
+✅ **Step 3: Settings Validation**
+- `.env` file parsed successfully
+- Environment variables loaded into `Settings` instance
+- Type validation working (e.g., `JWT_EXPIRY_MINUTES: int`)
+
+✅ **Step 4: Import Chain Verification**
+- `main.py` → `routers/*` → `database/*` → `core/config.py`
+- No circular imports
+- All modules resolve `settings` from single source
+
+### Risk Mitigations
+
+| Risk | Mitigation |
+|------|-----------|
+| Missing `URL_DATABASE` in `.env` → startup crash | Documented as required in `.env.example`; FastAPI startup validation |
+| `.env` not in `Backend/` root → settings load from wrong path | Used relative path `.env` (resolved from CWD); documented in setup guide |
+| Database modules cache old env values | Eliminated all module-level `os.getenv()` calls; single `Settings()` instance |
+| Tests can't override settings | Future: use FastAPI dependency override pattern (not yet needed) |
+
+### Architectural Significance
+
+**Constraint Alignment (from AGENTS.md)**:
+- ✅ **Extreme separation of concerns**: Configuration layer isolated in `core/`
+- ✅ **Asynchronous execution patterns**: All database modules remain sync (per constraint)
+- ✅ **Absolute architectural discipline**: Root-level imports maintained (`from core.config import settings`)
+
+**Standards Compliance**:
+- ✅ **12-Factor App**: Environment variables externalized, validated, centralized
+- ✅ **FastAPI best practices**: Settings via Pydantic for type safety
+- ✅ **Python packaging**: `core/` as a subpackage with proper `__init__.py`
+
+### Backward Compatibility
+
+- ✅ No breaking changes to public API
+- ✅ All database connection strings unchanged
+- ✅ JWT tokens still use same `SECRET_KEY` and `ALGORITHM`
+- ✅ Existing `.env` file compatible (will load normally)
+
+### Next Phase
+
+**Phase 5 — Mongo Cleanup + `mongo_id` Bridge** (2h):
+- Drop `userId`/`movieId` from MongoDB review documents
+- Store MongoDB `ObjectId` on Neo4j `Review` nodes as `mongo_id`
+- Update `reviews.py` flow for the new contract
+
+
