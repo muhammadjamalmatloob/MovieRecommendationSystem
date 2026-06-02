@@ -17,3 +17,5 @@ class MovieResponse(BaseModel):
     release_year: int
     runtime_minutes: int
     created_at: datetime
+    oster_url: str | None = None
+    trailer_url: str | None = None

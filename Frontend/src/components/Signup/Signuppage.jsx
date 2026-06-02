@@ -1,7 +1,8 @@
 import { useState } from "react";
-import StepOne from "./StepOne";
-import StepTwo from "./StepTwo";
-import StepThree from "./StepThree";
+import StepOne from "./StepOne.jsx";
+import StepTwo from "./StepTwo.jsx";
+import StepThree from "./StepThree.jsx";
+import { seedUserProfileFromSignup } from "../../hooks/useUserProfile";
 import "./Signup.css";
 
 const TOTAL_STEPS = 3;
@@ -16,6 +17,8 @@ export default function SignupPage() {
   const [step, setStep] = useState(1);
   const [loading, setLoading] = useState(false);
   const [formData, setFormData] = useState({
+    firstName: "",
+    lastName: "",
     name: "",             // Acts as username on backend registration
     email: "",
     password: "",
@@ -43,10 +46,12 @@ export default function SignupPage() {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          username: formData.name, 
+          username: formData.name,
           email: formData.email,
           password: formData.password,
-          confirm_password: formData.confirmPassword, // 🌟 Sent seamlessly to your router endpoint
+          confirm_password: formData.confirmPassword,
+          first_name: formData.firstName.trim(),
+          last_name: formData.lastName.trim(),
         }),
       });
 
@@ -56,6 +61,13 @@ export default function SignupPage() {
         // Catches database constraint flags or formatting errors
         throw new Error(data.detail || "Registration failed. Please check inputs.");
       }
+
+      seedUserProfileFromSignup({
+        firstName: formData.firstName,
+        lastName: formData.lastName,
+        username: formData.name,
+        email: formData.email,
+      });
 
       alert("Account created successfully! Let's get you logged in.");
       window.location.href = "/login";

@@ -31,6 +31,8 @@ secrets.json
 **/secrets.json
 *.ini
 **/*.ini
+package-lock.json
+**/package-lock.json
 
 # =========================
 # Databases
