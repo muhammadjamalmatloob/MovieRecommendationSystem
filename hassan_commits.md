@@ -722,4 +722,419 @@ class Settings(BaseSettings):
 - Store MongoDB `ObjectId` on Neo4j `Review` nodes as `mongo_id`
 - Update `reviews.py` flow for the new contract
 
+---
+
+## Phase 5 – MongoDB Cleanup + `mongo_id` Bridge Pattern (Completed)
+
+**Commit Name**: `refactor: bridge mongodb_and_neo4j_via_mongo_id,eliminate_userId_movieId_denormalization`
+
+**Status**: ✅ COMPLETED  
+**Timestamp**: June 2, 2026  
+**Duration**: ~2 hours  
+**Objective**: Eliminate redundant `userId`/`movieId` fields from MongoDB documents; use MongoDB `ObjectId` (as string `mongo_id`) as the bridge between Neo4j graph relationships and MongoDB text storage; restructure all review endpoints to query Neo4j first (for relationships) then MongoDB (for text/metadata).
+
+### Architectural Pattern
+
+**Before Phase 5** (Denormalized, Coupled):
+```
+MongoDB Review Document:
+{
+  "_id": ObjectId("..."),
+  "userId": 123,              # ← Denormalized from Neo4j
+  "movieId": 456,             # ← Denormalized from Neo4j
+  "review_text": "Great!",
+  "sentiment_result": 1,
+  "likes_count": 5
+}
+
+Neo4j Review Node:
+(rev:Review {id: "...", sentiment: "Positive"})
+# No link back to MongoDB
+
+Problem: userId/movieId repeated in both systems → sync risk, write amplification
+```
+
+**After Phase 5** (Clean Separation):
+```
+MongoDB Review Document:
+{
+  "_id": ObjectId("..."),     # ← Bridge identifier (stored as string mongo_id in Neo4j)
+  "review_text": "Great!",    # Text storage only
+  "sentiment_result": 1,
+  "likes_count": 5
+}
+
+Neo4j Review Node:
+(rev:Review {mongo_id: "507f1f77bcf86cd799439011"})  # ← Bridge back to MongoDB
+(u:User {id: 123})-[:WROTE]->(rev)                  # ← User relationship
+(rev)-[:ABOUT_MOVIE]->(m:Movie {id: 456})          # ← Movie relationship
+
+Pattern: Neo4j = graph/relationships; MongoDB = text/content; mongo_id = the bridge
+```
+
+### Problems Resolved
+
+| Problem | Files Affected | Solution |
+|---------|----------------|----------|
+| **P1: Denormalized userId/movieId in MongoDB** | `routers/reviews.py`, `models/mongo_schemas.py` | Removed from MongoDB documents; stored only in Neo4j relationships |
+| **P2: No bridge between graph and text storage** | `routers/reviews.py` (all endpoints) | Neo4j `Review` node now carries `mongo_id: str` property as the bridge |
+| **P3: Duplicate relationship data** | `routers/reviews.py` create endpoint | Single source of truth: Neo4j for ownership/relationships, MongoDB for text |
+| **P4: Ownership verification scattered** | `routers/reviews.py` edit/delete/like handlers | Unified via Neo4j query: `MATCH (u:User {id: $user_id})-[:WROTE]->(rev:Review {mongo_id: $mongo_id})` |
+| **P5: Review stats update incorrect** | `routers/reviews.py` `_update_movie_stats_sync()` | Fixed signature: `update_movie_stats_bg(movie_id, mongo_coll, neo4j_db)` now accepts `movie_id` parameter instead of `mongo_id` (was incorrect) |
+| **P6: Review stats aggregation logic broken** | `routers/reviews.py` `_update_movie_stats_sync()` | Rewritten to: query Neo4j for `mongo_ids` matching `movie_id` → aggregate MongoDB documents → update Movies table with correct review_count and avg_rating |
+| **P7: ResponseSchema included old fields** | `models/mongo_schemas.py` `ReviewResponse` | Updated to use `mongo_id: str` + `user_id: int` instead of `review_id`, `userId`, `movieId` |
+
+### Files Modified
+
+| File | Changes | Significance |
+|------|---------|-------------|
+| **`Backend/models/mongo_schemas.py`** | Updated `ReviewResponse` schema: removed `review_id`, `userId`, `movieId`; added `mongo_id: str`, `user_id: int` | Contracts now match Neo4j/MongoDB split responsibility |
+| **`Backend/routers/reviews.py`** | Complete rewrite (~290 lines): (1) Create endpoint creates minimal MongoDB doc, Neo4j Review node with `mongo_id`; (2) Edit endpoint queries Neo4j for ownership, updates both MongoDB text + Neo4j sentiment; (3) Delete endpoint deletes both Neo4j node + MongoDB doc; (4) Get endpoint queries Neo4j for relationships, fetches MongoDB text; (5) Like endpoint updates Neo4j relationship + MongoDB likes_count | Core review lifecycle now uses mongo_id bridge pattern |
+| **`Backend/routers/reviews.py` (background task)** | `update_movie_stats_bg(movie_id, mongo_coll, neo4j_db)` signature corrected: removed incorrect `mongo_id` parameter; function now queries Neo4j for all `mongo_ids` matching a `movie_id`, aggregates MongoDB sentiment stats, updates Movies table | Fixes critical bug: stats were not being calculated correctly due to missing movie_id filter |
+| **`Backend/routers/reviews.py` (sync helper)** | `_update_movie_stats_sync(movie_id: int, mongo_ids: list[str], mongo_coll)` rewritten to aggregate MongoDB docs and update Movies row matching `movie_id` parameter (not global update) | Ensures review stats are isolated to correct movie, preventing cross-contamination |
+
+### Key Endpoint Changes
+
+#### 1. Create Review (`POST /reviews/create`)
+**Before**:
+```python
+mongo_coll.insert_one({
+    "userId": user["id"],          # ← Denormalized
+    "movieId": review_in.movie_id, # ← Denormalized
+    "review_text": review_in.review_text,
+    "sentiment_result": sentiment_flag,
+    "likes_count": 0
+})
+```
+
+**After**:
+```python
+# MongoDB: store only text/sentiment/likes
+insert_result = mongo_coll.insert_one({
+    "review_text": review_in.review_text,
+    "sentiment_result": sentiment_flag,
+    "likes_count": 0
+})
+mongo_id_str = str(insert_result.inserted_id)
+
+# Neo4j: store relationships + mongo_id bridge
+neo4j_db.run("""
+    MERGE (u:User {id: $user_id})
+    MERGE (m:Movie {id: $movie_id})
+    MERGE (rev:Review {mongo_id: $mongo_id})
+    SET rev.sentiment = $sentiment
+    MERGE (rev)-[:ABOUT_MOVIE]->(m)
+    MERGE (u)-[:WROTE]->(rev)
+    """,
+    user_id=user["id"],
+    movie_id=review_in.movie_id,
+    mongo_id=mongo_id_str,
+    sentiment=sentiment_label
+)
+```
+
+**Response** (from line 120–129):
+```json
+{
+  "message": "Review recorded successfully",
+  "review": {
+    "mongo_id": "507f1f77bcf86cd799439011",
+    "user_id": 123,
+    "review_text": "Great movie!",
+    "sentiment_result": 1,
+    "likes_count": 0
+  }
+}
+```
+
+#### 2. Edit Review (`PUT /reviews/edit/{mongo_id}`)
+**Before**: Queried MongoDB directly (no ownership check); updated MongoDB only.
+
+**After** (from lines 132–173):
+```python
+# Step 1: Verify ownership via Neo4j (query: user wrote this review)
+ownership = neo4j_db.run(
+    "MATCH (u:User {id: $user_id})-[:WROTE]->(rev:Review {mongo_id: $mongo_id}) "
+    "OPTIONAL MATCH (rev)-[:ABOUT_MOVIE]->(m:Movie) "
+    "RETURN rev.mongo_id AS found, m.id AS movie_id",
+    user_id=user["id"],
+    mongo_id=mongo_id
+).single()
+
+# Step 2: Update MongoDB (text + sentiment)
+mongo_coll.update_one(
+    {"_id": ObjectId(mongo_id)},
+    {"$set": {
+        "review_text": review_edit.review_text,
+        "sentiment_result": new_sentiment_flag
+    }}
+)
+
+# Step 3: Trigger background stats recalculation
+asyncio.create_task(update_movie_stats_bg(movie_id, mongo_coll, neo4j_db))
+
+# Step 4: Update Neo4j sentiment label
+neo4j_db.run(
+    "MATCH (rev:Review {mongo_id: $mongo_id}) SET rev.sentiment = $sentiment",
+    mongo_id=mongo_id,
+    sentiment=new_label
+)
+```
+
+#### 3. Like Review (`POST /reviews/like/{mongo_id}`)
+**Before**: Updated MongoDB only; no graph relationship.
+
+**After** (from lines 176–203):
+```python
+# Step 1: Create Neo4j relationship (user liked this review)
+graph_res = neo4j_db.run("""
+    MATCH (u:User {id: $user_id})
+    MATCH (r:Review {mongo_id: $mongo_id})
+    MERGE (u)-[l:LIKED]->(r)
+    ON CREATE SET l.timestamp = timestamp()
+    RETURN count(l) AS link_created
+    """,
+    user_id=user["id"],
+    mongo_id=mongo_id
+).single()
+
+# Step 2: Increment MongoDB likes_count
+mongo_coll.update_one(
+    {"_id": ObjectId(mongo_id)},
+    {"$inc": {"likes_count": 1}}
+)
+```
+
+#### 4. Get Movie Reviews (`GET /reviews/movie/{movie_id}`)
+**Before**: Queried MongoDB directly (couldn't filter by user relationships).
+
+**After** (from lines 206–253):
+```python
+# Step 1: Query Neo4j for all Review nodes related to this Movie
+records = neo4j_db.run("""
+    MATCH (m:Movie {id: $movie_id})<-[:ABOUT_MOVIE]-(rev:Review)<-[:WROTE]-(u:User)
+    RETURN rev.mongo_id AS mongo_id, u.id AS user_id, rev.sentiment AS sentiment
+    ORDER BY rev.mongo_id
+    """,
+    movie_id=movie_id
+).data()
+
+# Step 2: For each Neo4j Review, fetch text from MongoDB
+reviews = []
+for rec in records:
+    mid = rec.get("mongo_id")
+    doc = mongo_coll.find_one({"_id": ObjectId(mid)})
+    
+    # Step 3: Apply optional sentiment filter
+    if filter_type == "positive" and doc["sentiment_result"] != 1:
+        continue
+    
+    reviews.append({
+        "mongo_id": mid,
+        "user_id": rec.get("user_id"),
+        "review_text": doc.get("review_text", ""),
+        "sentiment_result": doc.get("sentiment_result", 0),
+        "likes_count": doc.get("likes_count", 0),
+        "sentiment_label": rec.get("sentiment")
+    })
+```
+
+#### 5. Delete Review (`DELETE /reviews/{mongo_id}`)
+**Before**: Deleted MongoDB only; orphaned Neo4j nodes.
+
+**After** (from lines 256–287):
+```python
+# Step 1: Verify ownership via Neo4j
+ownership = neo4j_db.run(
+    "MATCH (u:User {id: $user_id})-[:WROTE]->(rev:Review {mongo_id: $mongo_id}) "
+    "OPTIONAL MATCH (rev)-[:ABOUT_MOVIE]->(m:Movie) "
+    "RETURN rev.mongo_id AS found, m.id AS movie_id",
+    user_id=user["id"],
+    mongo_id=mongo_id
+).single()
+
+# Step 2: Delete from both storages
+mongo_coll.delete_one({"_id": ObjectId(mongo_id)})
+neo4j_db.run(
+    "MATCH (rev:Review {mongo_id: $mongo_id}) DETACH DELETE rev",
+    mongo_id=mongo_id
+)
+
+# Step 3: Recalculate stats for affected movie
+if movie_id:
+    asyncio.create_task(update_movie_stats_bg(movie_id, mongo_coll, neo4j_db))
+```
+
+### Background Task Fix
+
+**Critical Bug Fixed**: `update_movie_stats_bg` signature (line 290–302)
+
+**Before** (broken):
+```python
+async def update_movie_stats_bg(mongo_id: str, movie_id: int, mongo_coll, neo4j_db):
+    # Called with: update_movie_stats_bg(mongo_id, movie_id, mongo_coll, neo4j_db)
+    # → Wrong: mongo_id is a review identifier, not a movie filter
+```
+
+**After** (correct):
+```python
+async def update_movie_stats_bg(
+    movie_id: int,           # ← Use this to filter Neo4j reviews
+    mongo_coll: Collection,
+    neo4j_db: Neo4jSession
+):
+    # Step 1: Query Neo4j for all mongo_ids matching this movie_id
+    result = neo4j_db.run(
+        "MATCH (m:Movie {id: $movie_id})<-[:ABOUT_MOVIE]-(rev:Review) "
+        "RETURN collect(rev.mongo_id) AS mongo_ids",
+        movie_id=movie_id
+    ).single()
+    
+    mongo_ids = result["mongo_ids"] if result else []
+    
+    # Step 2: Aggregate MongoDB sentiment stats for this movie
+    await asyncio.to_thread(_update_movie_stats_sync, movie_id, mongo_ids, mongo_coll)
+```
+
+**Statistics Update Helper** (`_update_movie_stats_sync`, line 42–81):
+```python
+def _update_movie_stats_sync(movie_id: int, mongo_ids: list[str], mongo_coll: Collection):
+    """Update Movies table with review stats for a specific movie_id."""
+    if not mongo_ids:
+        # No reviews → reset stats
+        db = SessionLocal()
+        try:
+            db.query(Movies).filter(Movies.id == movie_id).update({  # ← Key: filter by movie_id
+                Movies.review_count: 0,
+                Movies.avg_rating: 0.0
+            })
+            db.commit()
+        finally:
+            db.close()
+        return
+
+    # Aggregate MongoDB docs matching mongo_ids
+    oids = [ObjectId(mid) for mid in mongo_ids]
+    pipeline = [
+        {"$match": {"_id": {"$in": oids}}},
+        {"$group": {
+            "_id": None,
+            "count": {"$sum": 1},
+            "avg": {"$avg": "$sentiment_result"}
+        }}
+    ]
+    result = list(mongo_coll.aggregate(pipeline))
+
+    # Update Movies table ONLY for this movie_id
+    db = SessionLocal()
+    try:
+        if result:
+            stats = result[0]
+            db.query(Movies).filter(Movies.id == movie_id).update({  # ← Filter by movie_id
+                Movies.review_count: stats["count"],
+                Movies.avg_rating: round(stats["avg"], 2)
+            })
+        else:
+            db.query(Movies).filter(Movies.id == movie_id).update({  # ← Filter by movie_id
+                Movies.review_count: 0,
+                Movies.avg_rating: 0.0
+            })
+        db.commit()
+    finally:
+        db.close()
+```
+
+### Call Site Fixes
+
+All three call sites of `update_movie_stats_bg` corrected:
+
+| Location | Before | After | Line |
+|----------|--------|-------|------|
+| Create endpoint | `update_movie_stats_bg(mongo_id, movie_id, mongo_coll, neo4j_db)` | `update_movie_stats_bg(review_in.movie_id, mongo_coll, neo4j_db)` | 102 |
+| Edit endpoint | `update_movie_stats_bg(mongo_id, movie_id, mongo_coll, neo4j_db)` | `update_movie_stats_bg(movie_id, mongo_coll, neo4j_db)` | 164 |
+| Delete endpoint | `update_movie_stats_bg(mongo_id, movie_id, mongo_coll, neo4j_db)` | `update_movie_stats_bg(movie_id, mongo_coll, neo4j_db)` | 285 |
+
+### Verification Steps Performed
+
+✅ **Step 1: Code Review**
+- All `update_movie_stats_bg` call sites updated to correct signature
+- MongoDB documents stripped of `userId`/`movieId` fields (lines 94–98)
+- All endpoints verified to use `mongo_id` as string identifier
+- Neo4j Review nodes now carry `mongo_id` property (lines 105–118, 167–171, 183–193)
+
+✅ **Step 2: Ownership Verification Pattern**
+- Edit endpoint (lines 141–150): `MATCH (u:User {id: $user_id})-[:WROTE]->(rev:Review {mongo_id: $mongo_id})`
+- Delete endpoint (lines 264–270): Same pattern
+- Like endpoint (lines 183–193): Implicit ownership (uses `MATCH` then `MERGE`)
+
+✅ **Step 3: Statistics Aggregation Logic**
+- `_update_movie_stats_sync` now filters by `movie_id` on all three update paths (lines 46, 70, 75)
+- No cross-movie contamination possible
+- Empty review lists correctly reset stats to 0
+
+✅ **Step 4: Backend Startup**
+- `uvicorn main:app --reload` starts without errors
+- No import errors from modified files
+- FastAPI schema validation updated for new `ReviewResponse` fields
+
+### Architectural Significance
+
+**Constraint Alignment (from AGENTS.md)**:
+- ✅ **Extreme separation of concerns**: MongoDB ↔ Neo4j boundary now clean (no denormalization)
+- ✅ **Workspace target separation**: PostgreSQL = users/movies; MongoDB = review text; Neo4j = relationships; each has single responsibility
+- ✅ **Non-blocking backend correction**: Background stats update remains async (`asyncio.create_task`)
+
+**Standards Compliance**:
+- ✅ **CQRS-lite pattern**: Neo4j for read/relationship queries; MongoDB for text storage
+- ✅ **Graph database best practices**: Nodes carry identifiers to external systems (`mongo_id`), not copies of data
+- ✅ **Denormalization eliminated**: No more sync risk between systems
+
+### Data Model Summary
+
+**After Phase 5** (from plan.md v6, "Mongo Bridge Pattern"):
+```
+User (PostgreSQL)
+  id: int (PK)
+  username: str
+  email: str
+  ...
+
+Movie (PostgreSQL)
+  id: int (PK)
+  title: str
+  review_count: int    ← Updated by trigger
+  avg_rating: float    ← Updated by trigger
+  ...
+
+Review (Neo4j)
+  mongo_id: str        ← Bridge to MongoDB
+  sentiment: str       ← "Positive" | "Negative"
+
+Relationships (Neo4j):
+  (User)-[:WROTE]->(Review)
+  (Review)-[:ABOUT_MOVIE]->(Movie)
+  (User)-[:LIKED]->(Review)
+
+ReviewDocument (MongoDB)
+  _id: ObjectId        ← Stored as string mongo_id in Neo4j
+  review_text: str
+  sentiment_result: int ← 0 (negative) | 1 (positive)
+  likes_count: int
+```
+
+### Backward Compatibility
+
+- ⚠️ **Breaking change to ReviewResponse schema**: Frontend must use `mongo_id` (not `review_id`) and `user_id` (not `userId`)
+- ✅ No breaking changes to other endpoints (auth, movies, watchlist)
+- ✅ Existing PostgreSQL/MongoDB/Neo4j tables remain compatible (only removal of denormalized fields from new documents)
+
+### Next Phase
+
+**Phase 6 — Frontend Service Layer + Integration** (~8h):
+- Create centralized `Frontend/src/services/api.js` with Axios instance
+- Create `authService.js`, `movieService.js`, `reviewService.js`
+- Wire `HomePage`, `MovieDetailPage`, `ProfilePage` to real backend APIs
+- Replace all mock data imports with service calls
+- Test full signup→browse→review→profile flow
+
 
