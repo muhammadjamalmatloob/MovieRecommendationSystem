@@ -46,9 +46,9 @@ function mapApiUser(data) {
     id: data.id ?? null,
     username: data.username ?? DEFAULT_PROFILE.username,
     firstName: data.first_name ?? data.firstName ?? "",
-    lastName: data.last_name ?? data.lastName ?? "",
+    lastName: data.second_name ?? data.last_name ?? data.lastName ?? "",
     email: data.email ?? "",
-    avatarUrl: data.avatar_url ?? data.avatarUrl ?? null,
+    avatarUrl: data.profile ?? data.avatar_url ?? data.avatarUrl ?? null,
   };
 }
 
