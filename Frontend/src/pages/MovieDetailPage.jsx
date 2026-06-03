@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useNavigate, useParams, useOutletContext } from "react-router-dom";
 import { FiCheck as Check, FiChevronLeft as ChevronLeft, FiFilm as Film, FiPlay as Play, FiPlus as Plus, FiSearch as Search, FiSend as Send } from "react-icons/fi";
 import Stars from "../components/Sentix/Stars";
 import TrailerModal from "../components/Sentix/TrailerModal";
@@ -15,14 +16,12 @@ const initialFriends = [
 const FALLBACK_BACKDROP = "https://images.unsplash.com/photo-1536440136628-849c177e76a1?w=1600";
 const FALLBACK_POSTER = "linear-gradient(135deg, #9b5de5, #f72585)";
 
-export default function MovieDetailPage({
-  movieId,
-  allMovies = [],
-  onBack,
-  onSelect,
-  isInWatchlist,
-  onToggleWatchlist,
-}) {
+export default function MovieDetailPage() {
+  const { id } = useParams();
+  const movieId = Number(id);
+  const navigate = useNavigate();
+  const { allMovies = [], onSelect, watchlist } = useOutletContext();
+  const { isInWatchlist, toggle: onToggleWatchlist } = watchlist;
   const movie = useMemo(
     () => allMovies.find((item) => item.id === movieId) || null,
     [allMovies, movieId]
@@ -155,7 +154,7 @@ export default function MovieDetailPage({
   return (
     <main className="movie-detail-container">
       <div className="back-navigation-wrapper">
-        <button className="back-button" type="button" onClick={onBack}>
+        <button className="back-button" type="button" onClick={() => navigate("/home")}>
           <ChevronLeft size={17} />
           Back to home
         </button>

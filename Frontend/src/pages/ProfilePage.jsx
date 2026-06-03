@@ -1,20 +1,23 @@
 import { useEffect, useRef, useState } from "react";
+import { useOutletContext } from "react-router-dom";
 import { FiCamera, FiEye, FiEyeOff, FiSave } from "react-icons/fi";
 import ProfileAvatar from "../components/Sentix/ProfileAvatar";
 import "./Profile.css";
 
-export default function ProfilePage({
-  profile,
-  loading,
-  hydrating,
-  message,
-  error,
-  setMessage,
-  setError,
-  saveAccount,
-  savePassword,
-  saveAvatar,
-}) {
+export default function ProfilePage() {
+  const { userProfile } = useOutletContext();
+  const {
+    profile,
+    loading,
+    hydrating,
+    message,
+    error,
+    setMessage,
+    setError,
+    saveAccount,
+    savePassword,
+    saveAvatar,
+  } = userProfile;
   const fileInputRef = useRef(null);
   const [firstName, setFirstName] = useState(profile.firstName);
   const [lastName, setLastName] = useState(profile.lastName);

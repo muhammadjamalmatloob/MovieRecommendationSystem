@@ -2,7 +2,7 @@ import { useState } from "react";
 import { FiUserCheck as UserCheck, FiUserPlus as UserPlus, FiUsers as Users, FiSearch as Search } from "react-icons/fi";
 import { friendRequests, friends, sentRequests } from "../data/social";
 
-export default function FriendsPage({ onSelect }) {
+export default function FriendsPage() {
   const [tab, setTab] = useState("friends");
   const [accepted, setAccepted] = useState([]);
   const [ignored, setIgnored] = useState([]);

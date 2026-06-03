@@ -1,39 +1,26 @@
 import { useState } from "react";
+import { useNavigate, useLocation } from "react-router-dom";
 import { FiBell as Bell, FiFilm as Film, FiX as X } from "react-icons/fi";
 import { notifications } from "../../data/social";
 import ProfileAvatar from "./ProfileAvatar";
+import Navbar from "../Navbar";
 import "../../pages/Profile.css";
 
-export default function Header({ page, setPage, profile }) {
+export default function Header({ profile }) {
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
   const [open, setOpen] = useState(false);
 
   return (
     <header className="sentix-header">
-      <button className="brand" type="button" onClick={() => setPage("home")}>
+      <button className="brand" type="button" onClick={() => navigate("/home")}>
         <span className="brand-mark">
           <Film size={18} />
         </span>
         <span>Sentix</span>
       </button>
 
-      <nav className="main-nav" aria-label="Primary navigation">
-        {[
-          ["home", "Home"],
-          ["friends", "Friends"],
-          ["watchlist", "My Watchlist"],
-        ].map(([id, label]) => (
-          <button
-            key={id}
-            type="button"
-            className={
-              page === id || (id === "home" && page === "movie") ? "active" : ""
-            }
-            onClick={() => setPage(id)}
-          >
-            {label}
-          </button>
-        ))}
-      </nav>
+      <Navbar />
 
       <div className="header-actions">
         <div className="notification-wrap">
@@ -72,8 +59,8 @@ export default function Header({ page, setPage, profile }) {
         </div>
         <button
           type="button"
-          className={`header-avatar-btn ${page === "profile" ? "active" : ""}`}
-          onClick={() => setPage("profile")}
+          className={`header-avatar-btn ${pathname === "/profile" ? "active" : ""}`}
+          onClick={() => navigate("/profile")}
           aria-label="Open profile settings"
         >
           <ProfileAvatar

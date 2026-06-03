@@ -13,10 +13,10 @@ export async function signup({ first_name, second_name, username, email, passwor
 }
 
 export async function login(username, password) {
-  const formData = new FormData();
-  formData.append("username", username);
-  formData.append("password", password);
-  const res = await api.post("/auth/token", formData, {
+  const params = new URLSearchParams();
+  params.append("username", username);
+  params.append("password", password);
+  const res = await api.post("/auth/token", params, {
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
   });
   return res.data;

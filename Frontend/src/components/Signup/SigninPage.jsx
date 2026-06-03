@@ -1,8 +1,12 @@
 import { useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { FiEye, FiEyeOff } from "react-icons/fi";
+import { useAuth } from "../../hooks/useAuth";
 import "./Signup.css"; 
 
 export default function SigninPage() {
+  const navigate = useNavigate();
+  const { login } = useAuth();
   // Changed state key from email to username
   const [credentials, setCredentials] = useState({ username: "", password: "" });
   const [errors, setErrors] = useState({});
@@ -33,43 +37,10 @@ export default function SigninPage() {
     setLoading(true);
     
     try {
-      const formData = new URLSearchParams();
-      // Passing the actual username value now
-      formData.append("username", credentials.username); 
-      formData.append("password", credentials.password);
-
-      const response = await fetch("http://localhost:8000/auth/token", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/x-www-form-urlencoded",
-        },
-        body: formData,
-      });
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(data.detail || "Invalid login credentials.");
-      }
-
-      localStorage.setItem("access_token", data.access_token);
-      localStorage.setItem("token_type", data.token_type);
-
-      try {
-        const cached = JSON.parse(localStorage.getItem("sentix_user_profile") || "{}");
-        localStorage.setItem(
-          "sentix_user_profile",
-          JSON.stringify({
-            ...cached,
-            username: credentials.username,
-          }),
-        );
-      } catch {
-        // ignore cache merge errors
-      }
+      await login(credentials.username, credentials.password);
 
       alert("Welcome back to Sentix! Redirecting to your feed...");
-      window.location.href = "/"; 
+      navigate("/"); 
 
     } catch (err) {
       setErrors({ server: err.message });

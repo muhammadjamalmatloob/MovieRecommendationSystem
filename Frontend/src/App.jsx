@@ -1,19 +1,31 @@
-import { useMemo, useRef, useState } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
-import { FiFilm as Film, FiPlay as Play, FiPlus as Plus, FiSearch as Search, FiStar as Star, FiUserPlus as UserPlus, FiUsers as Users, FiX as X } from "react-icons/fi";
 import SignupPage from "./components/Signup/SignupPage.jsx";
 import SigninPage from "./components/Signup/SigninPage.jsx";
-import SentixApp from "./components/Sentix/SentixApp";
+import ProtectedRoute from "./components/ProtectedRoute";
+import AppLayout from "./components/AppLayout";
+import HomePage from "./pages/HomePage";
+import MovieDetailPage from "./pages/MovieDetailPage";
+import ProfilePage from "./pages/ProfilePage";
+import FriendsPage from "./pages/FriendsPage";
+import WatchlistPage from "./pages/Watchlist";
 import "./App.css";
-function App() {
+
+export default function App() {
   return (
     <Routes>
-      <Route path="/" element={<SentixApp />} />
       <Route path="/signup" element={<SignupPage />} />
       <Route path="/login" element={<SigninPage />} />
-      <Route path="*" element={<Navigate to="/" replace />} />
+      <Route element={<ProtectedRoute />}>
+        <Route element={<AppLayout />}>
+          <Route path="/" element={<Navigate to="/home" replace />} />
+          <Route path="/home" element={<HomePage />} />
+          <Route path="/movie/:id" element={<MovieDetailPage />} />
+          <Route path="/profile" element={<ProfilePage />} />
+          <Route path="/friends" element={<FriendsPage />} />
+          <Route path="/watchlist" element={<WatchlistPage />} />
+        </Route>
+      </Route>
+      <Route path="*" element={<Navigate to="/home" replace />} />
     </Routes>
   );
 }
-
-export default App;

@@ -1,12 +1,10 @@
+import { useOutletContext } from "react-router-dom";
 import MovieRail from "../components/Sentix/MovieRail";
 import "./Watchlist.css";
 
-export default function WatchlistPage({
-  onSelect,
-  watchlistMovies,
-  isInWatchlist,
-  onToggleWatchlist,
-}) {
+export default function WatchlistPage() {
+  const { onSelect, watchlist } = useOutletContext();
+  const { watchlistMovies, isInWatchlist, toggle: onToggleWatchlist } = watchlist;
   return (
     <main className="page-shell watchlist-page">
       <div className="view-tabs">

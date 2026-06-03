@@ -1,18 +1,14 @@
 import { useMemo, useState } from "react";
+import { useOutletContext } from "react-router-dom";
 import { FiSearch, FiX, FiClock, FiPlay, FiPlus } from "react-icons/fi";
 import MoviePoster from "../components/Sentix/MoviePoster";
 import MovieRail from "../components/Sentix/MovieRail";
 import Stars from "../components/Sentix/Stars";
 
-export default function HomePage({
-  onSelect,
-  isInWatchlist,
-  onToggleWatchlist,
-  forYouMovies = [],
-  trendingMovies = [],
-  friendsMovies = [],
-  loading = false,
-}) {
+export default function HomePage() {
+  const { onSelect, watchlist, moviesData } = useOutletContext();
+  const { isInWatchlist, toggle: onToggleWatchlist } = watchlist;
+  const { forYou = [], trending = [], friends = [], loading = false } = moviesData;
   const [view, setView] = useState("feed");
   const [query, setQuery] = useState("");
   const [selectedGenres, setSelectedGenres] = useState([]);
@@ -20,12 +16,12 @@ export default function HomePage({
 
   const allMovies = useMemo(() => {
     const seen = new Set();
-    return [...forYouMovies, ...trendingMovies, ...friendsMovies].filter((m) => {
+    return [...forYou, ...trending, ...friends].filter((m) => {
       if (!m || seen.has(m.id)) return false;
       seen.add(m.id);
       return true;
     });
-  }, [forYouMovies, trendingMovies, friendsMovies]);
+  }, [forYou, trending, friends]);
 
   const topMovie = allMovies.length > 0 ? allMovies[0] : null;
 
@@ -140,28 +136,28 @@ export default function HomePage({
               </section>
             )}
 
-            {forYouMovies.length > 0 && (
+            {forYou.length > 0 && (
               <MovieRail
                 title="For you"
-                movies={forYouMovies}
+                movies={forYou}
                 onSelect={onSelect}
                 isInWatchlist={isInWatchlist}
                 onToggleWatchlist={onToggleWatchlist}
               />
             )}
-            {trendingMovies.length > 0 && (
+            {trending.length > 0 && (
               <MovieRail
                 title="Trending among friends"
-                movies={trendingMovies}
+                movies={trending}
                 onSelect={onSelect}
                 isInWatchlist={isInWatchlist}
                 onToggleWatchlist={onToggleWatchlist}
               />
             )}
-            {friendsMovies.length > 0 && (
+            {friends.length > 0 && (
               <MovieRail
                 title="Based on your history"
-                movies={friendsMovies}
+                movies={friends}
                 onSelect={onSelect}
                 isInWatchlist={isInWatchlist}
                 onToggleWatchlist={onToggleWatchlist}
