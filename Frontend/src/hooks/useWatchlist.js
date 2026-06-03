@@ -1,41 +1,92 @@
 import { useCallback, useEffect, useState } from "react";
-import { movies } from "../data/movies";
+import { getWatchlist, addToWatchlist, removeFromWatchlist, checkWatchlist } from "../services/watchlistService";
+import { movies as fallbackMovies } from "../data/movies";
 
-const STORAGE_KEY = "sentix_watchlist";
+const OLD_STORAGE_KEY = "sentix_watchlist";
 
-function readStoredIds() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.filter((id) => typeof id === "number") : [];
-  } catch {
-    return [];
-  }
+function clearOldStorage() {
+  try { localStorage.removeItem(OLD_STORAGE_KEY); } catch { /* noop */ }
 }
 
 export function useWatchlist() {
-  const [ids, setIds] = useState(readStoredIds);
+  const [ids, setIds] = useState([]);
+  const [movies, setMovies] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(ids));
-  }, [ids]);
-
-  const add = useCallback((id) => {
-    setIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+    clearOldStorage();
   }, []);
 
-  const remove = useCallback((id) => {
-    setIds((prev) => prev.filter((item) => item !== id));
+  const refresh = useCallback(async () => {
+    const token = localStorage.getItem("access_token");
+    if (!token) {
+      setIds([]);
+      setMovies([]);
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    try {
+      const data = await getWatchlist();
+      const fetchedIds = (data || []).map((m) => m.id);
+      setIds(fetchedIds);
+
+      const mapped = (data || []).map((m) => ({
+        id: m.id,
+        title: m.title || "Untitled",
+        year: m.release_date ? new Date(m.release_date).getFullYear() : 2024,
+        duration: m.runtime_minutes ? `${Math.floor(m.runtime_minutes / 60)}h ${m.runtime_minutes % 60}m` : "—",
+        genres: [],
+        poster: m.poster_url || "linear-gradient(135deg, #667eea 0%, #764ba2 100%)",
+        stars: m.avg_rating ? Math.round(m.avg_rating * 5 * 10) / 10 : 0,
+        summary: m.overview || "",
+        reviewSummary: "",
+      }));
+      setMovies(mapped.length > 0 ? mapped : fallbackMovies.filter((fm) => fetchedIds.includes(fm.id)));
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  const toggle = useCallback((id) => {
-    setIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
+  useEffect(() => {
+    refresh();
+  }, [refresh]);
+
+  const add = useCallback(async (movieId) => {
+    setError(null);
+    try {
+      await addToWatchlist(movieId);
+      setIds((prev) => (prev.includes(movieId) ? prev : [...prev, movieId]));
+      await refresh();
+    } catch (err) {
+      setError(err.message);
+    }
+  }, [refresh]);
+
+  const remove = useCallback(async (movieId) => {
+    setError(null);
+    try {
+      await removeFromWatchlist(movieId);
+      setIds((prev) => prev.filter((id) => id !== movieId));
+    } catch (err) {
+      setError(err.message);
+    }
   }, []);
 
-  const isInWatchlist = useCallback((id) => ids.includes(id), [ids]);
+  const toggle = useCallback(async (movieId) => {
+    if (ids.includes(movieId)) {
+      await remove(movieId);
+    } else {
+      await add(movieId);
+    }
+  }, [ids, add, remove]);
 
-  const watchlistMovies = movies.filter((movie) => ids.includes(movie.id));
+  const isInWatchlist = useCallback((movieId) => ids.includes(movieId), [ids]);
 
-  return { ids, add, remove, toggle, isInWatchlist, watchlistMovies };
+  const watchlistMovies = movies.filter((m) => ids.includes(m.id));
+
+  return { ids, movies: watchlistMovies, loading, error, refresh, add, remove, toggle, isInWatchlist, watchlistMovies };
 }

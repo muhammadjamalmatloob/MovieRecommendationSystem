@@ -127,3 +127,5 @@ plan.md
 
 phase52_smoketest.ps1
 backend/test_phase52.py
+backend/verify_login_fix.py
+backend/diag_bcrypt.py

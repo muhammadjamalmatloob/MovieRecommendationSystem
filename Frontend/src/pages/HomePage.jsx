@@ -1,36 +1,50 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { useOutletContext } from "react-router-dom";
 import { FiSearch, FiX, FiClock, FiPlay, FiPlus } from "react-icons/fi";
-import { movies } from "../data/movies";
 import MoviePoster from "../components/Sentix/MoviePoster";
 import MovieRail from "../components/Sentix/MovieRail";
 import Stars from "../components/Sentix/Stars";
 
-export default function HomePage({ onSelect, isInWatchlist, onToggleWatchlist }) {
+export default function HomePage() {
+  const { onSelect, watchlist, moviesData } = useOutletContext();
+  const { isInWatchlist, toggle: onToggleWatchlist } = watchlist;
+  const { forYou = [], trending = [], friends = [], loading = false } = moviesData;
   const [view, setView] = useState("feed");
   const [query, setQuery] = useState("");
   const [selectedGenres, setSelectedGenres] = useState([]);
   const [releaseEra, setReleaseEra] = useState("All Time");
 
-  const topMovie = movies[0];
+  const allMovies = useMemo(() => {
+    const seen = new Set();
+    return [...forYou, ...trending, ...friends].filter((m) => {
+      if (!m || seen.has(m.id)) return false;
+      seen.add(m.id);
+      return true;
+    });
+  }, [forYou, trending, friends]);
 
-  // All unique genres from data
-  const allGenres = ["All", ...new Set(movies.flatMap((m) => m.genres))];
+  const topMovie = allMovies.length > 0 ? allMovies[0] : null;
 
-  // Filter movies for search
-  const filteredMovies = movies.filter((movie) => {
+  const allGenres = useMemo(() => {
+    const genreSet = new Set();
+    allMovies.forEach((m) => (m.genres || []).forEach((g) => genreSet.add(g)));
+    return ["All", ...genreSet];
+  }, [allMovies]);
+
+  const filteredMovies = allMovies.filter((movie) => {
     const matchesQuery =
       !query ||
       movie.title.toLowerCase().includes(query.toLowerCase()) ||
-      movie.genres.some((g) => g.toLowerCase().includes(query.toLowerCase()));
+      (movie.genres || []).some((g) => g.toLowerCase().includes(query.toLowerCase()));
 
     const matchesGenres =
       selectedGenres.length === 0 ||
-      selectedGenres.every((g) => movie.genres.includes(g));
+      selectedGenres.every((g) => (movie.genres || []).includes(g));
 
     const matchesEra =
       releaseEra === "All Time" ||
-      (releaseEra === "2020s" && movie.year >= 2020) ||
-      (releaseEra === "2010s" && movie.year >= 2010 && movie.year < 2020);
+      (releaseEra === "2020s" && (movie.year || 0) >= 2020) ||
+      (releaseEra === "2010s" && (movie.year || 0) >= 2010 && (movie.year || 0) < 2020);
 
     return matchesQuery && matchesGenres && matchesEra;
   });
@@ -86,62 +100,73 @@ export default function HomePage({ onSelect, isInWatchlist, onToggleWatchlist })
       </div>
 
       {view === "feed" ? (
-        <>
-          <section className="hero-feature">
-            <img src={topMovie.backdrop} alt={topMovie.title} />
-            <div className="hero-overlay" />
-            <div className="hero-copy">
-              <span className="eyebrow">Perfectly vibed with you</span>
-              <h2>{topMovie.title}</h2>
-              <div className="meta-row">
-                <Stars value={topMovie.stars} />
-                <span>{topMovie.year}</span>
-                <span>{topMovie.duration}</span>
-                <span>{topMovie.rating}</span>
-              </div>
-              <p>{topMovie.summary}</p>
-              <div className="hero-actions">
-                <button className="primary-action" onClick={() => onSelect(topMovie.id)}>
-                  <FiPlay size={17} fill="currentColor" /> Watch trailer
-                </button>
-                <button
-                  type="button"
-                  className="secondary-action"
-                  onClick={() => onToggleWatchlist?.(topMovie.id)}
-                >
-                  <FiPlus size={17} />
-                  {isInWatchlist?.(topMovie.id) ? "On your watchlist" : "Add to watchlist"}
-                </button>
-              </div>
-            </div>
-          </section>
+        loading ? (
+          <div className="feed-loading" style={{ padding: "2rem", textAlign: "center", color: "var(--text-muted)" }}>
+            Loading movies…
+          </div>
+        ) : (
+          <>
+            {topMovie && (
+              <section className="hero-feature">
+                <img src={topMovie.backdrop} alt={topMovie.title} />
+                <div className="hero-overlay" />
+                <div className="hero-copy">
+                  <span className="eyebrow">Perfectly vibed with you</span>
+                  <h2>{topMovie.title}</h2>
+                  <div className="meta-row">
+                    <Stars value={topMovie.stars || 0} />
+                    <span>{topMovie.year}</span>
+                    <span>{topMovie.duration}</span>
+                  </div>
+                  <p>{topMovie.summary}</p>
+                  <div className="hero-actions">
+                    <button className="primary-action" onClick={() => onSelect(topMovie.id)}>
+                      <FiPlay size={17} fill="currentColor" /> View details
+                    </button>
+                    <button
+                      type="button"
+                      className="secondary-action"
+                      onClick={() => onToggleWatchlist?.(topMovie.id)}
+                    >
+                      <FiPlus size={17} />
+                      {isInWatchlist?.(topMovie.id) ? "On your watchlist" : "Add to watchlist"}
+                    </button>
+                  </div>
+                </div>
+              </section>
+            )}
 
-          <MovieRail
-            title="For you"
-            movies={movies}
-            onSelect={onSelect}
-            isInWatchlist={isInWatchlist}
-            onToggleWatchlist={onToggleWatchlist}
-          />
-          <MovieRail
-            title="Trending among friends"
-            movies={[...movies].reverse()}
-            onSelect={onSelect}
-            isInWatchlist={isInWatchlist}
-            onToggleWatchlist={onToggleWatchlist}
-          />
-          <MovieRail
-            title="Based on your history"
-            movies={[...movies.slice(4), ...movies.slice(0, 4)]}
-            onSelect={onSelect}
-            isInWatchlist={isInWatchlist}
-            onToggleWatchlist={onToggleWatchlist}
-          />
-        </>
+            {forYou.length > 0 && (
+              <MovieRail
+                title="For you"
+                movies={forYou}
+                onSelect={onSelect}
+                isInWatchlist={isInWatchlist}
+                onToggleWatchlist={onToggleWatchlist}
+              />
+            )}
+            {trending.length > 0 && (
+              <MovieRail
+                title="Trending among friends"
+                movies={trending}
+                onSelect={onSelect}
+                isInWatchlist={isInWatchlist}
+                onToggleWatchlist={onToggleWatchlist}
+              />
+            )}
+            {friends.length > 0 && (
+              <MovieRail
+                title="Based on your history"
+                movies={friends}
+                onSelect={onSelect}
+                isInWatchlist={isInWatchlist}
+                onToggleWatchlist={onToggleWatchlist}
+              />
+            )}
+          </>
+        )
       ) : (
-        /* ==================== SEARCH VIEW (Prototype Style) ==================== */
         <section className="search-layout">
-          {/* Search Bar */}
           <div className="search-bar">
             <FiSearch size={19} />
             <input
@@ -158,7 +183,6 @@ export default function HomePage({ onSelect, isInWatchlist, onToggleWatchlist })
           </div>
 
           <div className="search-content">
-            {/* Sidebar Filters */}
             <div className="filters-sidebar">
               <div className="filter-group">
                 <h3>Genres</h3>
@@ -189,11 +213,9 @@ export default function HomePage({ onSelect, isInWatchlist, onToggleWatchlist })
               </div>
             </div>
 
-            {/* Main Search Area */}
             <div className="search-main">
               {!query && selectedGenres.length === 0 ? (
                 <>
-                  {/* Popular Searches */}
                   <div className="popular-searches">
                     <h3>Popular Searches</h3>
                     <div className="chips">
@@ -209,7 +231,6 @@ export default function HomePage({ onSelect, isInWatchlist, onToggleWatchlist })
                     </div>
                   </div>
 
-                  {/* Recent Searches */}
                   <div className="recent-searches">
                     <h3>Recent Searches</h3>
                     {recentSearches.map((item, i) => (

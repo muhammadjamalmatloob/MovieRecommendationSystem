@@ -1,7 +1,9 @@
 import { useState } from "react";
+import { useNavigate } from "react-router-dom";
 import StepOne from "./StepOne.jsx";
 import StepTwo from "./StepTwo.jsx";
 import StepThree from "./StepThree.jsx";
+import { useAuth } from "../../hooks/useAuth";
 import { seedUserProfileFromSignup } from "../../hooks/useUserProfile";
 import "./Signup.css";
 
@@ -14,6 +16,8 @@ const STEP_META = [
 ];
 
 export default function SignupPage() {
+  const navigate = useNavigate();
+  const { signup } = useAuth();
   const [step, setStep] = useState(1);
   const [loading, setLoading] = useState(false);
   const [formData, setFormData] = useState({
@@ -35,32 +39,17 @@ export default function SignupPage() {
   const nextStep = () => setStep((s) => Math.min(s + 1, TOTAL_STEPS));
   const prevStep = () => setStep((s) => Math.max(s - 1, 1));
 
-  // 👑 FIX: Now reads directly from the master state 'formData'
   const handleSubmit = async () => {
     setLoading(true);
     try {
-      // 1. Send application registration payload as JSON string to FastAPI
-      const response = await fetch("http://localhost:8000/auth/", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          username: formData.name,
-          email: formData.email,
-          password: formData.password,
-          confirm_password: formData.confirmPassword,
-          first_name: formData.firstName.trim(),
-          second_name: formData.lastName.trim(),
-        }),
+      await signup({
+        username: formData.name,
+        email: formData.email,
+        password: formData.password,
+        confirm_password: formData.confirmPassword,
+        first_name: formData.firstName.trim(),
+        second_name: formData.lastName.trim(),
       });
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        // Catches database constraint flags or formatting errors
-        throw new Error(data.detail || "Registration failed. Please check inputs.");
-      }
 
       seedUserProfileFromSignup({
         firstName: formData.firstName,
@@ -70,7 +59,7 @@ export default function SignupPage() {
       });
 
       alert("Account created successfully! Let's get you logged in.");
-      window.location.href = "/login";
+      navigate("/login");
 
     } catch (err) {
       console.error("Signup error details:", err.message);

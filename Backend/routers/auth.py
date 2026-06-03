@@ -109,17 +109,22 @@ async def get_current_user_profile(
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
-    friend_count = neo4j_db.run(
-        "MATCH (u:User {id: $user_id})-[:FRIENDS_WITH]->(f:User) RETURN count(f) AS cnt",
-        user_id=current_user["id"]
-    ).single()
-
-    if friend_count:
-        user.friends = friend_count["cnt"]
-        db.commit()
-        db.refresh(user)
+    # Neo4j friend count — non-fatal: degrade to 0 if graph DB is unavailable
+    try:
+        friend_count = neo4j_db.run(
+            "MATCH (u:User {id: $user_id})-[:FRIENDS_WITH]->(f:User) RETURN count(f) AS cnt",
+            user_id=current_user["id"]
+        ).single()
+        if friend_count:
+            user.friends = friend_count["cnt"]
+            db.commit()
+            db.refresh(user)
+    except Exception:
+        # Neo4j offline or node missing — return user with friends=0
+        pass
 
     return user
+
 
 UPLOAD_DIR = Path(__file__).resolve().parent.parent.parent / "Frontend" / "public" / "avatars"
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
