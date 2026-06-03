@@ -25,6 +25,7 @@ class UserResponse(BaseModel):
     second_name: str
     username: str
     email: str
+    friends: int = 0
     profile: Optional[str] = None
     created_at: Optional[datetime] = None
 

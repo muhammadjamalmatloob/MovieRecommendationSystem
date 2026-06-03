@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
 from fastapi.security import OAuth2PasswordRequestForm, OAuth2PasswordBearer
 from typing import Annotated
 from sqlalchemy.orm import Session
+from neo4j import Session as Neo4jSession
 from starlette import status
 from datetime import timedelta
 from pathlib import Path
@@ -10,6 +11,7 @@ import random
 
 from models.schemas import CreateUserRequest, Token, UserResponse
 from database.pgsql_database import SessionLocal
+from database.neo4j_database import get_neo4j_session
 from models.pgsql_models import Users
 from services.auth_service import hash_password, verify_password, create_access_token, decode_access_token
 
@@ -33,6 +35,7 @@ def get_db():
         db.close()
 
 db_dependency = Annotated[Session, Depends(get_db)]
+neo4j_dependency = Annotated[Neo4jSession, Depends(get_neo4j_session)]
 
 async def get_current_user(token: Annotated[str, Depends(oauth2_bearer)]):
     payload = decode_access_token(token)
@@ -99,11 +102,23 @@ async def login_for_access_token(form_data: Annotated[OAuth2PasswordRequestForm,
 @users_router.get("/me", response_model=UserResponse)
 async def get_current_user_profile(
     current_user: Annotated[dict, Depends(get_current_user)],
-    db: db_dependency
+    db: db_dependency,
+    neo4j_db: neo4j_dependency
 ):
     user = db.query(Users).filter(Users.id == current_user["id"]).first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
+
+    friend_count = neo4j_db.run(
+        "MATCH (u:User {id: $user_id})-[:FRIENDS_WITH]->(f:User) RETURN count(f) AS cnt",
+        user_id=current_user["id"]
+    ).single()
+
+    if friend_count:
+        user.friends = friend_count["cnt"]
+        db.commit()
+        db.refresh(user)
+
     return user
 
 UPLOAD_DIR = Path(__file__).resolve().parent.parent.parent / "Frontend" / "public" / "avatars"

@@ -54,8 +54,11 @@ class MovieGenres(Base):
 class UserWatchlists(Base):
     __tablename__ = "user_watchlists"
 
-    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
-    movie_id = Column(Integer, ForeignKey("movies.id", ondelete="CASCADE"), primary_key=True)
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    movie_id = Column(Integer, ForeignKey("movies.id", ondelete="CASCADE"), nullable=False)
     added_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
-
-
+    
+    __table_args__ = (
+        UniqueConstraint('user_id', 'movie_id', name='uix_user_movie_watchlist'),
+    )

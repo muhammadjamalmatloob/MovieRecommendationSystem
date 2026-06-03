@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime
 from pydantic import BaseModel
 
 class MovieInsert(BaseModel):
@@ -47,3 +47,8 @@ class UserWatchlistResponse(BaseModel):
     user_id: int
     movie_id: int
     added_at: datetime
+
+
+class GenreResponse(BaseModel):
+    id: int
+    name: str
