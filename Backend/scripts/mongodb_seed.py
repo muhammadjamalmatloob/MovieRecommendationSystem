@@ -33,6 +33,9 @@ def seed_mongodb():
     df = pd.read_csv(REVIEWS_CSV)
     df.columns = [c.strip() for c in df.columns]
 
+    if 'review' in df.columns and 'review_text' not in df.columns:
+        df = df.rename(columns={'review': 'review_text'})
+
     df['sentiment_result'] = pd.to_numeric(df['sentiment_result'], errors='coerce')
     df['movieId'] = pd.to_numeric(df['movieId'], errors='coerce')
     df['userId'] = pd.to_numeric(df['userId'], errors='coerce')
