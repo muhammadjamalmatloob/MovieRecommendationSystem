@@ -11,7 +11,3 @@ export function updateUserProfile(payload) {
 export function updateUserPassword(payload) {
   return auth.updateUserPassword(payload);
 }
-
-export function uploadUserAvatar(file) {
-  return auth.uploadAvatar(file);
-}

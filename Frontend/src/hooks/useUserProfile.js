@@ -3,10 +3,10 @@ import {
   fetchCurrentUser,
   updateUserPassword,
   updateUserProfile,
-  uploadUserAvatar,
 } from "../services/profileService";
 
 const CACHE_KEY = "sentix_user_profile";
+const AVATAR_PUBLIC_PREFIX = "/avatars/";
 
 const DEFAULT_PROFILE = {
   id: null,
@@ -41,6 +41,16 @@ function writeCachedProfile(profile) {
   );
 }
 
+function resolveAvatarUrl(profileValue, fallbackUrl) {
+  if (profileValue) {
+    if (profileValue.startsWith("/") || profileValue.startsWith("http")) {
+      return profileValue;
+    }
+    return `${AVATAR_PUBLIC_PREFIX}${profileValue}`;
+  }
+  return fallbackUrl ?? null;
+}
+
 function mapApiUser(data) {
   return {
     id: data.id ?? null,
@@ -48,7 +58,10 @@ function mapApiUser(data) {
     firstName: data.first_name ?? data.firstName ?? "",
     lastName: data.second_name ?? data.last_name ?? data.lastName ?? "",
     email: data.email ?? "",
-    avatarUrl: data.profile ?? data.avatar_url ?? data.avatarUrl ?? null,
+    avatarUrl: resolveAvatarUrl(
+      data.profile,
+      data.avatar_url ?? data.avatarUrl ?? null,
+    ),
   };
 }
 
@@ -102,36 +115,52 @@ export function useUserProfile() {
     writeCachedProfile(profile);
   }, [profile]);
 
-  const saveAccount = useCallback(async ({ username, email, firstName, lastName }) => {
-    setLoading(true);
-    setError(null);
-    setMessage(null);
-    try {
-      const data = await updateUserProfile({
-        username,
-        email,
-        first_name: firstName,
-        last_name: lastName,
-      });
-      const next = mapApiUser(data);
-      setProfile(next);
-      setMessage("Profile updated successfully.");
-      return next;
-    } catch (err) {
-      const next = { ...profile, username, email, firstName, lastName };
-      setProfile(next);
-      const isOffline =
-        err.name === "TypeError" || /failed to fetch|network/i.test(err.message);
-      setError(
-        isOffline
-          ? "Could not reach the server. Account details saved locally until the backend is ready."
-          : err.message,
-      );
-      return next;
-    } finally {
-      setLoading(false);
-    }
-  }, [profile]);
+  const saveAccount = useCallback(
+    async ({ username, email, firstName, lastName, profile: avatarName }) => {
+      setLoading(true);
+      setError(null);
+      setMessage(null);
+      try {
+        const payload = {
+          username,
+          email,
+          first_name: firstName,
+          last_name: lastName,
+        };
+        if (avatarName) {
+          payload.profile = avatarName;
+        }
+        const data = await updateUserProfile(payload);
+        const next = mapApiUser(data);
+        setProfile(next);
+        setMessage("Profile updated successfully.");
+        return next;
+      } catch (err) {
+        const next = {
+          ...profile,
+          username,
+          email,
+          firstName,
+          lastName,
+          avatarUrl: avatarName
+            ? resolveAvatarUrl(avatarName, profile.avatarUrl)
+            : profile.avatarUrl,
+        };
+        setProfile(next);
+        const isOffline =
+          err.name === "TypeError" || /failed to fetch|network/i.test(err.message);
+        setError(
+          isOffline
+            ? "Could not reach the server. Account details saved locally until the backend is ready."
+            : err.message,
+        );
+        return next;
+      } finally {
+        setLoading(false);
+      }
+    },
+    [profile],
+  );
 
   const savePassword = useCallback(async ({ currentPassword, newPassword }) => {
     setLoading(true);
@@ -143,28 +172,6 @@ export function useUserProfile() {
         new_password: newPassword,
       });
       setMessage("Password updated successfully.");
-    } catch (err) {
-      setError(err.message);
-      throw err;
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  const saveAvatar = useCallback(async (file) => {
-    setLoading(true);
-    setError(null);
-    setMessage(null);
-    try {
-      const data = await uploadUserAvatar(file);
-      const avatarUrl = data.avatar_url ?? data.avatarUrl ?? null;
-      setProfile((prev) => {
-        const next = { ...prev, avatarUrl };
-        writeCachedProfile(next);
-        return next;
-      });
-      setMessage("Avatar updated successfully.");
-      return avatarUrl;
     } catch (err) {
       setError(err.message);
       throw err;
@@ -188,7 +195,6 @@ export function useUserProfile() {
     refreshProfile,
     saveAccount,
     savePassword,
-    saveAvatar,
     patchProfile,
   };
 }
