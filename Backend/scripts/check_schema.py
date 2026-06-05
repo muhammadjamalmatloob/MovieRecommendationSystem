@@ -1,7 +1,17 @@
+import os
 import sys
-sys.path.insert(0, r"D:\CS\4thsem\Material\AI_ADMS_Project\src\MovieRecommendationSystem\Backend")
+from pathlib import Path
+from dotenv import load_dotenv
 from database.pgsql_database import engine
 from sqlalchemy import text
+
+script_dir = Path(__file__).resolve().parent
+base_dir = script_dir.parent if (script_dir.parent / '.env').exists() else script_dir
+load_dotenv(dotenv_path=base_dir / '.env')
+project_root = os.getenv("PROJECT_ROOT")
+if project_root and project_root not in sys.path:
+    sys.path.insert(0, project_root)
+
 
 with engine.connect() as conn:
     result = conn.execute(text("SELECT column_name FROM information_schema.columns WHERE table_name='movies' ORDER BY ordinal_position"))
