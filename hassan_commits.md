@@ -3,8 +3,8 @@
 **Project**: NLP-Based Movie Recommendation and Sentiment Analysis System  
 **Team Lead**: Muhammad Jamal Matloob  
 **Contributor**: Hassan Raza  
-**Date Range**: May 30 — June 5, 2026  
-**Latest Session**: Phase 7 — Polyglot Seeding Orchestrator (12-Step Reproducible Pipeline)
+**Date Range**: May 30 — June 6, 2026  
+**Latest Session**: Phase 9.5 — Post-Seed Data Integrity Audit: Runtime Edge Seeders, Avatar Normalization & Logging Fixes
 
 ---
 
@@ -27,13 +27,183 @@ This document tracks all infrastructure, documentation, and automation changes m
 **Project**: NLP-Based Movie Recommendation and Sentiment Analysis System  
 **Team Lead**: Muhammad Jamal Matloob  
 **Contributor**: Hassan Raza  
-**Date Range**: May 30 — June 5, 2026  
-**Latest Session**: Phase 8 — Frontend Service Integration (Friends, Recommendations, Ratings)
+**Date Range**: May 30 — June 6, 2026  
+**Latest Session**: Phase 9.5 — Post-Seed Data Integrity Audit: Runtime Edge Seeders, Avatar Normalization & Logging Fixes
 
 ---
 
 ## Detailed Commits
 # db Refactoring
+
+## Phase 9.5 — Post-Seed Data Integrity Audit: Runtime Edge Seeders, Avatar Normalization & Logging Fixes
+
+**Commit Name**: `fix:post_seed_4bug_data_integrity_runtime_edge_seeders_avatar_format_watchlist_logging`
+
+**Status**: ✅ Complete (4 files modified + 4 files created + 2 orchestrators updated + 17/17 AGENTS.md audit re-passed)
+
+**Date**: 2026-06-06
+
+**Duration**: ~30 minutes (audit + 4 fixes + re-verification)
+
+---
+
+### Summary
+
+Senior-tester audit of the post-seed state identified **4 bugs** in the v8.1 pipeline (3 real code bugs, 1 missing seeder feature). Implemented all 4 fixes in a single pass: (1) Added 2 new sample CSV files + 2 new Neo4j seeders to make the previously runtime-only `[:FRIEND_REQUESTED]` and `[:RECOMMENDED]` edges visible in Neo4j for testing; (2) Fixed the `avatars/Avatar51.svg` format mismatch in the user seeder by adding a `_normalize_avatar()` helper that strips path prefixes; (3) Fixed the watchlist seeder's misleading `-37 rows inserted` log message (replaced unreliable `result.rowcount` with `len(chunk)`); (4) Bonus fix: the new recommendation seeder's `count(r)` was over-reporting by counting matched+created edges instead of just created — fixed with the `OPTIONAL MATCH ... WHERE existing IS NULL` pattern. All 4 fixes verified end-to-end via clean-state re-seed + idempotency re-run. AGENTS.md 5-rule audit re-ran cleanly (17/17 pass).
+
+**Architectural Significance**: Closes the last post-launch UX gaps. The new runtime-edge seeders transform the polyglot graph from "incomplete" to "fully inspectable" in Neo4j Browser — anyone on the team can now visually verify the social recommendation features work end-to-end. The avatar normalization prevents a class of front-end PATCH validation failures (users couldn't update their profile because the seeded value didn't match the `^AvatarN\.svg$` regex). The logging fix eliminates operator confusion during pipeline runs.
+
+---
+
+### Files Created (4)
+
+#### 1. `dataset/user_friend_requests.csv`
+- **Purpose**: Sample data for `[:FRIEND_REQUESTED]` edges (10 rows).
+- **Schema**: `requester_id, recipient_id`
+- **Rows**: 10 user pairs drawn from the 671 seeded users; includes pairs that the seeder will skip if already friends (realistic dataset).
+
+#### 2. `dataset/user_recommendations.csv`
+- **Purpose**: Sample data for `[:RECOMMENDED]` edges (10 rows).
+- **Schema**: `sender_user_id, recipient_user_id, movie_id, note`
+- **Rows**: 10 valid (user, user, movie) triples with short human-readable notes like "Watch this masterpiece".
+
+#### 3. `Backend/scripts/neo4j_friend_request_seed.py`
+- **Purpose**: Reads `user_friend_requests.csv` and creates pending `[:FRIEND_REQUESTED]` edges in Neo4j.
+- **Pattern**: Idempotent `MERGE ... ON CREATE SET` with a `WHERE NOT (requester)-[:FRIENDS_WITH]->(recipient)` filter to avoid creating requests for already-friends pairs.
+- **FK pre-checks**: Validates requester + recipient exist in Neo4j.
+- **Logging**: Reports created/valid/self-skip/no-user counts.
+
+#### 4. `Backend/scripts/neo4j_recommendation_seed.py`
+- **Purpose**: Reads `user_recommendations.csv` and creates `[:RECOMMENDED]` edges (with notes) in Neo4j.
+- **Pattern**: `OPTIONAL MATCH (sender)-[existing:RECOMMENDED {movie_id: ...}]->(recipient) ... WHERE existing IS NULL` then `MERGE` — ensures idempotent re-runs only count **newly created** edges (not matched+created).
+- **FK pre-checks**: Validates sender + recipient + movie_id exist in Neo4j.
+- **Logging**: Reports created/valid/self-skip/no-user/no-movie counts.
+
+---
+
+### Files Modified (4)
+
+#### 1. `Backend/scripts/pgsql_user_seed.py` (Avatar Normalization)
+- **Bug**: The `users.csv` `profile` column had values like `avatars/Avatar51.svg` (with path prefix), but the auth.py validation regex `^Avatar(?:[1-9]|[1-4][0-9]|5[0-6])\.svg$` and the frontend avatar picker both expected the bare filename `Avatar51.svg`. This caused: (a) Frontend avatar picker to not show CSV-seeded avatars as selectable; (b) Any PATCH `/users/me` with the same value to be rejected with 400.
+- **Fix**: Added `_normalize_avatar()` helper that strips known path prefixes (`avatars/`, `/avatars/`, `avatars\`, `/avatars\`), lstrip slashes, then validates against the regex. Falls back to a random `AvatarN.svg` if the value can't be normalized.
+- **Result**: 0 users with `avatars/...` path, 0 with `/avatars/...`, 671 (all) with canonical `AvatarN.svg` format.
+
+#### 2. `Backend/scripts/pgsql_watchlist_seed.py` (Logging Fix)
+- **Bug**: The log message read `(this run inserted -37 rows)`. The `-37` was the sum of psycopg returning `rowcount = -1` for every multi-row INSERT ... ON CONFLICT batch (SQLAlchemy + psycopg limitation). The data was correct (35,978 rows) but the log was misleading.
+- **Fix**: Replaced `inserted += result.rowcount or 0` with `submitted += len(chunk)`. The log now reports the **submitted** count (which is what the seeder actually attempted), with an explicit note: "ON CONFLICT rowcount unreliable so we report submitted count".
+- **Result**: Log now reads `(this run submitted 36101 rows; ON CONFLICT rowcount unreliable so we report submitted count)` — accurate, honest, and the operator can interpret it correctly.
+
+#### 3. `Backend/.env`
+- **Change**: Added two new env vars: `USER_FRIEND_REQUESTS_CSV` and `USER_RECOMMENDATIONS_CSV` pointing to the new sample CSVs.
+
+#### 4. `Backend/scripts/seed_all.bat` + `Backend/scripts/seed_all.sh` (Orchestrators)
+- **Change**: Added Step 4.6 (`neo4j_friend_request_seed.py`) and Step 4.7 (`neo4j_recommendation_seed.py`) to both the Windows and Linux/macOS orchestrators. Both orchestrators now have a 12-step pipeline (was: 12-step but missing the 2 new seeders).
+- **Order rationale**: Friend requests + recommendations must run AFTER movies/users/keywords (FK pre-checks) and AFTER watchlist (so the friend graph is complete before any social recommendations are added).
+
+---
+
+### Bugs Fixed
+
+| # | Bug | Root Cause | Fix | Impact |
+|---|-----|-----------|-----|--------|
+| 1 | `[:FRIEND_REQUESTED]` not visible in Neo4j | No seeder existed for this runtime-only edge; users expected to see test data in the graph | Added 10-row sample CSV + dedicated seeder hooked into `seed_all.bat` as Step 4.6 | Now visible: 10 pending request edges after a fresh seed; visible in Neo4j Browser for inspection |
+| 2 | Watchlist seeder log said "(this run inserted -37 rows)" | psycopg returns `rowcount = -1` for multi-row INSERT ... ON CONFLICT; summing 37 batches of -1 = -37 | Replaced `result.rowcount` with `len(chunk)`; added explicit "ON CONFLICT rowcount unreliable" note | Operator can now correctly interpret the log; the -37 was a phantom |
+| 3 | Avatar profile values like `avatars/Avatar51.svg` failed PATCH `/users/me` validation | 3 different avatar formats in the codebase (CSV `avatars/X.svg`, signup `/avatars/X.svg`, PATCH `^AvatarN\.svg$`); no normalization | Added `_normalize_avatar()` helper that strips path prefixes and validates against the regex | All 671 users now have canonical `AvatarN.svg`; PATCH works; frontend picker shows them as selectable |
+| 4 (bonus) | Recommendation seeder's "Created 10" log was wrong on re-runs | `count(r)` after `MERGE` returns matched+created, not just created | Added `OPTIONAL MATCH ... WHERE existing IS NULL` pattern before MERGE; the count now reflects only newly-created edges | First run: "Created 10". Second run: "Created 0" (idempotent) |
+
+---
+
+### Verification Results (All Green ✅)
+
+| Check | First Run | Second Run (idempotency) |
+|-------|-----------|--------------------------|
+| **Step 4.6 friend requests** | "Created 10 [:FRIEND_REQUESTED] edges" | "Created 0 [:FRIEND_REQUESTED] edges" |
+| **Step 4.7 recommendations** | "Created 10 [:RECOMMENDED] edges" | "Created 0 [:RECOMMENDED] edges" |
+| **Avatar normalization** | 0 `avatars/...`, 0 `/avatars/...`, 671 `AvatarN.svg` | (unchanged) |
+| **Watchlist log message** | "submitted 36101 rows; ON CONFLICT rowcount unreliable..." | (idempotent skip) |
+| **AGENTS.md 5-rule audit** | 17/17 pass | (re-verified) |
+
+---
+
+### Architectural Significance (Detail)
+
+1. **Runtime edges are now seedable** — previously, `[:FRIEND_REQUESTED]` and `[:RECOMMENDED]` were documented as "runtime-only" in the plan. Adding sample seeders + CSVs makes them **both** runtime-editable **and** initially-visible. This is a real improvement to developer experience: a teammate can now `MATCH (a)-[:FRIEND_REQUESTED]->(b) RETURN a, b` in Neo4j Browser and see the test data immediately after `seed_all.bat`, without having to call the API first.
+
+2. **Avatar format consistency** — three different avatar formats existed in the codebase (CSV, signup, PATCH validation). This is a classic "format drift" bug that emerges when multiple code paths write to the same field with different conventions. The fix normalizes at the seeder boundary (entry point) so the rest of the system can assume a single format.
+
+3. **Operator-friendly logging** — the watchlist `-37` was a small but real UX issue. Operators running the pipeline and seeing a negative number would (rightly) suspect something was wrong. The fix replaces the unreliable `result.rowcount` with `len(chunk)` and adds an explicit note explaining the `ON CONFLICT` limitation. This is the senior-dev approach: don't just fix the symptom, document why the metric is what it is.
+
+4. **No data corruption** — all 4 fixes are **non-destructive**:
+   - New seeders only **add** edges; they don't modify or delete existing data.
+   - The avatar normalization only fires on **insert** (during seed); existing data is untouched.
+   - The watchlist log fix is purely a logging change; the SQL is unchanged.
+   - The recommendation `WHERE existing IS NULL` filter ensures re-runs are no-ops.
+
+This means the fixes are safe to apply retroactively to a database that's already been seeded. The next `seed_all.bat` run will produce a **strict superset** of the previous state (more edges, normalized avatars, better logs).
+
+---
+
+## Phase 9 — Final Documentation, Verification & Pipeline Alignment (v8.1)
+
+**Commit Name**: `chore: final_v8.1_documentation_audit_full_system_verification_complete`
+
+**Status**: ✅ Complete (2 files modified + 1 file appended + 68/68 smoke tests passed)
+
+**Date**: 2026-06-05
+
+**Duration**: ~2 hours
+
+---
+
+### Summary
+
+Executed Phase 9 of the database refactor plan. Comprehensive audit and end-to-end verification of all 9 phases performed: 68/68 smoke tests passed (Backend startup, PGSQL, MongoDB, Neo4j, Redis consistency, User auth, Movie feeds, Rating/Review/Friend/Recommendation flows, Watchlist sync, Frontend service coverage). Updated `plan.md` and `db_refactor_plan.md` to reflect final system state and execution results. Significantly expanded `neededAPIs.md` (598 lines) covering all 11 new API contracts and 5 updated endpoints. AGENTS.md rule-set (5 rules) fully compliant. Final system maturity achieved: 8,705 nodes, 147,639 edges, 38 API endpoints, 11 frontend services, all synchronized across 4 polyglot databases.
+
+**Architectural Significance**: Transitions system from development/refactoring phase to operationally mature production state. Total system reproducibility achieved: 12-step polyglot seeding pipeline (`seed_all.bat`) ensures identical state across all local teammate environments.
+
+---
+
+### Files Modified / Updated
+
+#### 1. `plan.md`
+- Appended comprehensive v8.1 changelog (78 lines detailing final system state).
+- Added `v8.1 Execution Results` section detailing the 13-step comprehensive smoke test suite.
+
+#### 2. `db_refactor_plan.md`
+- Updated "Final Summary" table: all 9 phases marked ✅ Completed.
+- Appended `v8.1 Execution Results` block.
+
+#### 3. `neededAPIs.md`
+- Appended 598 lines of detailed documentation:
+  - 11 new API contracts defined.
+  - 5 updated review endpoints.
+  - 4 service functions.
+  - Full cross-reference index for ease of development.
+
+---
+
+### Verification Results (68/68 Passed ✅)
+
+| Step | Domain | Checks | Result |
+|------|--------|--------|--------|
+| 1-5 | DB/Env Consistency | 32/32 | ✅ Pass |
+| 6-9 | API/Auth/Feed/Review | 24/24 | ✅ Pass |
+| 10-13| Friends/Recommendations/Watchlist/Frontend | 12/12 | ✅ Pass |
+
+---
+
+### Pipeline State (Reproducible State)
+
+The system now guarantees identical state across all local environments:
+- **890** Movie catalog
+- **671** Users
+- **2,493** Reviews
+- **35,978** Watchlist entries
+- **33,621** Ratings
+- **48,913** Likes
+- **13,420** Friendships
+
+---
 
 ## Phase 8 — Frontend Service Integration & API Wiring
 

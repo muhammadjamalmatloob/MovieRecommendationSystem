@@ -27,6 +27,8 @@ export RATINGS_CSV="$DATASET_DIR/ratings.csv"
 export REVIEWS_CSV_UPDATED="$DATASET_DIR/reviews_with_metadata_updated.csv"
 export REVIEW_LIKES_CSV="$DATASET_DIR/review_likes_dummy.csv"
 export USER_FRIENDS_CSV="$DATASET_DIR/user_friends.csv"
+export USER_FRIEND_REQUESTS_CSV="$DATASET_DIR/user_friend_requests.csv"
+export USER_RECOMMENDATIONS_CSV="$DATASET_DIR/user_recommendations.csv"
 export KEYWORDS_CSV="$DATASET_DIR/keywords.csv"
 export CREDITS_CSV="$DATASET_DIR/credits.csv"
 
@@ -72,6 +74,8 @@ run_step "4.2/12"  neo4j_review_linker.py
 run_step "4.3/12"  neo4j_rating_seed.py
 run_step "4.4/12"  neo4j_likes_seed.py
 run_step "4.5/12"  neo4j_watchlist_mirror.py
+run_step "4.6/12"  neo4j_friend_request_seed.py
+run_step "4.7/12"  neo4j_recommendation_seed.py
 
 echo ""
 echo "=== Phase 5: Redis ==="

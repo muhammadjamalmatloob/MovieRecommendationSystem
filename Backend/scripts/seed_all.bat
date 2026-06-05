@@ -58,6 +58,8 @@ set "RATINGS_CSV=%DATASET_DIR%\ratings.csv"
 set "REVIEWS_CSV_UPDATED=%DATASET_DIR%\reviews_with_metadata_updated.csv"
 set "REVIEW_LIKES_CSV=%DATASET_DIR%\review_likes_dummy.csv"
 set "USER_FRIENDS_CSV=%DATASET_DIR%\user_friends.csv"
+set "USER_FRIEND_REQUESTS_CSV=%DATASET_DIR%\user_friend_requests.csv"
+set "USER_RECOMMENDATIONS_CSV=%DATASET_DIR%\user_recommendations.csv"
 set "KEYWORDS_CSV=%DATASET_DIR%\keywords.csv"
 set "CREDITS_CSV=%DATASET_DIR%\credits.csv"
 set "MOVIES_CSV=%DATASET_DIR%\movies_updated.csv"
@@ -128,6 +130,14 @@ if errorlevel 1 goto :abort
 
 echo [Step 4.5/12] neo4j_watchlist_mirror.py
 "%PYTHON_EXE%" "%SCRIPT_DIR%\neo4j_watchlist_mirror.py"
+if errorlevel 1 goto :abort
+
+echo [Step 4.6/12] neo4j_friend_request_seed.py
+"%PYTHON_EXE%" "%SCRIPT_DIR%\neo4j_friend_request_seed.py"
+if errorlevel 1 goto :abort
+
+echo [Step 4.7/12] neo4j_recommendation_seed.py
+"%PYTHON_EXE%" "%SCRIPT_DIR%\neo4j_recommendation_seed.py"
 if errorlevel 1 goto :abort
 
 REM ============================================================

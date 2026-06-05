@@ -92,17 +92,17 @@ def seed_pgsql_watchlists():
               f"(skipped: no_user={skipped_no_user}, no_movie={skipped_no_movie})...")
 
         BATCH = 1000
-        inserted = 0
+        submitted = 0
         for i in range(0, len(rows), BATCH):
             chunk = rows[i:i + BATCH]
             stmt = pg_insert(UserWatchlists.__table__).values(chunk)
             stmt = stmt.on_conflict_do_nothing(index_elements=['user_id', 'movie_id'])
-            result = db.execute(stmt)
-            inserted += result.rowcount or 0
+            db.execute(stmt)
+            submitted += len(chunk)
         db.commit()
 
         final = db.query(UserWatchlists).count()
-        print(f"[pgsql_watchlist_seed] Done. user_watchlists={final} (this run inserted {inserted} rows)")
+        print(f"[pgsql_watchlist_seed] Done. user_watchlists={final} (this run submitted {submitted} rows; ON CONFLICT rowcount unreliable so we report submitted count)")
 
     except Exception as e:
         db.rollback()

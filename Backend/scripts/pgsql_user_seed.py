@@ -1,10 +1,30 @@
 import os
 import sys
 import random
+import re
 import pandas as pd
 from dotenv import load_dotenv
 from pathlib import Path
 from sqlalchemy import text
+
+_AVATAR_RE = re.compile(r"^Avatar(?:[1-9]|[1-4][0-9]|5[0-6])\.svg$")
+_AVATAR_PREFIXES = ("avatars/", "/avatars/", "avatars\\", "/avatars\\")
+
+
+def _normalize_avatar(raw):
+    """Strip known path prefixes and validate against the auth.py regex.
+    Falls back to a random AvatarN.svg if the value can't be normalized."""
+    if not raw:
+        return None
+    candidate = str(raw).strip()
+    for prefix in _AVATAR_PREFIXES:
+        if candidate.startswith(prefix):
+            candidate = candidate[len(prefix):]
+            break
+    candidate = candidate.lstrip("/\\")
+    if _AVATAR_RE.match(candidate):
+        return candidate
+    return None
 
 script_dir = Path(__file__).resolve().parent
 base_dir = script_dir.parent
@@ -71,7 +91,7 @@ def seed_pgsql_users():
                     skipped += 1
                     print(f"  [warn] Skipped user id={user_id} — missing password.")
                     continue
-                profile = _coalesce(row.get('profile'), f"Avatar{random.randint(1, 56)}.svg")
+                profile = _normalize_avatar(row.get('profile')) or f"Avatar{random.randint(1, 56)}.svg"
 
                 username = make_unique(username_raw, idx)
                 password_hash = hash_password(plain_pw)
