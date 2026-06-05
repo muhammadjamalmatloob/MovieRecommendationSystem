@@ -4,17 +4,14 @@ import { FiCheck as Check, FiChevronLeft as ChevronLeft, FiFilm as Film, FiPlay 
 import Stars from "../components/Sentix/Stars";
 import TrailerModal from "../components/Sentix/TrailerModal";
 import { createReview, getMovieReviews, likeReview } from "../services/reviewService";
-import { getBecauseYouWatched } from "../services/movieService";
+import { getBecauseYouWatched, rateMovie } from "../services/movieService";
+import { getMyFriends } from "../services/friendsService";
+import { recommendMovieToFriend } from "../services/recommendationService";
 import MovieRail from "../components/Sentix/MovieRail";
-
-const initialFriends = [
-  { id: "f1", name: "Hassan Raza", avatar: "https://i.pravatar.cc/150?img=33" },
-  { id: "f2", name: "Alex Chen", avatar: "https://i.pravatar.cc/150?img=11" },
-  { id: "f3", name: "Sarah Mitchell", avatar: "https://i.pravatar.cc/150?img=47" },
-];
 
 const FALLBACK_BACKDROP = "https://images.unsplash.com/photo-1536440136628-849c177e76a1?w=1600";
 const FALLBACK_POSTER = "linear-gradient(135deg, #9b5de5, #f72585)";
+const FALLBACK_AVATAR = (uid) => `https://i.pravatar.cc/80?img=${(uid || 0) % 70}`;
 
 export default function MovieDetailPage() {
   const { id } = useParams();
@@ -41,6 +38,8 @@ export default function MovieDetailPage() {
   const added = isInWatchlist?.(movie?.id) ?? false;
   const [searchQuery, setSearchQuery] = useState("");
   const [recommendedIds, setRecommendedIds] = useState([]);
+  const [friendsList, setFriendsList] = useState([]);
+  const [friendsLoading, setFriendsLoading] = useState(false);
 
   useEffect(() => {
     if (!movieId) return;
@@ -52,11 +51,11 @@ export default function MovieDetailPage() {
       .then(([reviewsData, becauseData]) => {
         const fetched = reviewsData?.reviews || [];
         setReviewsList(fetched.map((r) => ({
-          mongo_id: r.mongo_id,
-          id: r.mongo_id,
+          review_id: r.review_id,
+          id: r.review_id,
           user_id: r.user_id,
-          name: `User #${r.user_id}`,
-          avatar: `https://i.pravatar.cc/80?img=${r.user_id % 70}`,
+          name: r.username || `User #${r.user_id}`,
+          avatar: r.user_avatar || FALLBACK_AVATAR(r.user_id),
           rating: r.sentiment_result === 1 ? 5 : 1,
           tone: r.sentiment_result === 1 ? "positive" : "negative",
           date: new Date().toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }),
@@ -72,6 +71,23 @@ export default function MovieDetailPage() {
       .finally(() => setLoadingReviews(false));
   }, [movieId]);
 
+  useEffect(() => {
+    setFriendsLoading(true);
+    getMyFriends()
+      .then((data) => {
+        const list = (data && data.friends) || [];
+        setFriendsList(list.map((f) => ({
+          id: f.id,
+          name: f.name || f.username || `User #${f.id}`,
+          username: f.username,
+          avatar: FALLBACK_AVATAR(f.id),
+          mutual_friends_count: f.mutual_friends_count || 0,
+        })));
+      })
+      .catch(() => setFriendsList([]))
+      .finally(() => setFriendsLoading(false));
+  }, []);
+
   const counts = useMemo(
     () => ({
       all: reviewsList.length,
@@ -86,26 +102,53 @@ export default function MovieDetailPage() {
   );
 
   const filteredFriends = useMemo(() => {
-    if (!searchQuery.trim()) return initialFriends;
-    return initialFriends.filter((f) =>
-      f.name.toLowerCase().includes(searchQuery.toLowerCase())
+    if (!searchQuery.trim()) return friendsList;
+    const q = searchQuery.toLowerCase();
+    return friendsList.filter(
+      (f) =>
+        (f.name || "").toLowerCase().includes(q) ||
+        (f.username || "").toLowerCase().includes(q)
     );
-  }, [searchQuery]);
+  }, [searchQuery, friendsList]);
 
-  const handleRecommend = (friendId) => {
-    if (recommendedIds.includes(friendId)) return;
-    setRecommendedIds([...recommendedIds, friendId]);
-  };
+  const handleStarRate = useCallback(
+    async (stars) => {
+      setRating(stars);
+      try {
+        const result = await rateMovie(movieId, stars);
+        if (movie) {
+          movie.avg_rating = result.avg_rating;
+          movie.ratings_count = result.ratings_count;
+        }
+      } catch (err) {
+        setPostError(err.message);
+      }
+    },
+    [movieId, movie]
+  );
 
-  const handleVote = (reviewMongoId, voteType) => {
-    const current = userInteractions[reviewMongoId];
+  const handleRecommend = useCallback(
+    async (friendId) => {
+      if (recommendedIds.includes(friendId)) return;
+      try {
+        await recommendMovieToFriend(friendId, movieId);
+        setRecommendedIds((prev) => [...prev, friendId]);
+      } catch (err) {
+        setPostError(err.message);
+      }
+    },
+    [recommendedIds, movieId]
+  );
+
+  const handleVote = (reviewId, voteType) => {
+    const current = userInteractions[reviewId];
     setUserInteractions((prev) => ({
       ...prev,
-      [reviewMongoId]: current === voteType ? null : voteType,
+      [reviewId]: current === voteType ? null : voteType,
     }));
     setReviewsList((prev) =>
       prev.map((review) => {
-        if (review.mongo_id !== reviewMongoId) return review;
+        if (review.review_id !== reviewId) return review;
         const likes = review.likes ?? 0;
         const dislikes = review.dislikes ?? 0;
         let nl = likes, nd = dislikes;
@@ -119,7 +162,7 @@ export default function MovieDetailPage() {
         return { ...review, likes: nl, dislikes: nd };
       })
     );
-    likeReview(reviewMongoId).catch(() => {});
+    likeReview(reviewId).catch(() => {});
   };
 
   const submitReview = useCallback(async () => {
@@ -129,11 +172,11 @@ export default function MovieDetailPage() {
     try {
       const result = await createReview(movieId, reviewText);
       const newReview = {
-        mongo_id: result.review.mongo_id,
-        id: result.review.mongo_id,
+        review_id: result.review.review_id,
+        id: result.review.review_id,
         user_id: result.review.user_id,
         name: "You",
-        avatar: `https://i.pravatar.cc/80?img=${(result.review.user_id || 0) % 70}`,
+        avatar: FALLBACK_AVATAR(result.review.user_id),
         rating: result.review.sentiment_result === 1 ? 5 : 1,
         tone: result.review.sentiment_result === 1 ? "positive" : "negative",
         date: "Just now",
@@ -236,7 +279,7 @@ export default function MovieDetailPage() {
             )}
             <div className="review-form-row">
               <div className="stars-interactive-wrapper">
-                <Stars value={rating} size={24} interactive onChange={setRating} />
+                <Stars value={rating} size={24} interactive onChange={handleStarRate} />
               </div>
               <button type="button" onClick={submitReview} disabled={!reviewText.trim() || !rating || posted}>
                 {posted ? "Posted ✓" : "Post review"}
@@ -267,7 +310,9 @@ export default function MovieDetailPage() {
             />
           </div>
           <div className="sidebar-friends-list">
-            {filteredFriends.length > 0 ? (
+            {friendsLoading ? (
+              <p className="no-friends-text">Loading friends…</p>
+            ) : filteredFriends.length > 0 ? (
               filteredFriends.map((friend) => {
                 const isRecommended = recommendedIds.includes(friend.id);
                 return (
@@ -291,7 +336,7 @@ export default function MovieDetailPage() {
                 );
               })
             ) : (
-              <p className="no-friends-text">No friends found</p>
+              <p className="no-friends-text">No friends yet. Add some from the Friends page.</p>
             )}
           </div>
         </aside>
@@ -327,11 +372,11 @@ export default function MovieDetailPage() {
         ) : (
           <div className="review-list">
             {visibleReviews.map((review) => {
-              const currentStatus = userInteractions[review.mongo_id || review.id];
+              const currentStatus = userInteractions[review.review_id];
               const isLiked = currentStatus === "like";
               const isDisliked = currentStatus === "dislike";
               return (
-                <article className="review-card" key={review.mongo_id || review.id}>
+                <article className="review-card" key={review.review_id}>
                   <div className="review-author-header">
                     <div className="author-details">
                       <img src={review.avatar} alt={review.name} />
@@ -350,7 +395,7 @@ export default function MovieDetailPage() {
                       type="button"
                       className={`action-btn like-btn ${isLiked ? "active" : ""}`}
                       aria-label="Like review"
-                      onClick={() => handleVote(review.mongo_id || review.id, "like")}
+                      onClick={() => handleVote(review.review_id, "like")}
                     >
                       <svg width="16" height="16" viewBox="0 0 24 24" fill={isLiked ? "currentColor" : "none"} stroke="currentColor" strokeWidth="2">
                         <path d="M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3zM7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3" />
@@ -361,7 +406,7 @@ export default function MovieDetailPage() {
                       type="button"
                       className={`action-btn dislike-btn ${isDisliked ? "active" : ""}`}
                       aria-label="Dislike review"
-                      onClick={() => handleVote(review.mongo_id || review.id, "dislike")}
+                      onClick={() => handleVote(review.review_id, "dislike")}
                     >
                       <svg width="16" height="16" viewBox="0 0 24 24" fill={isDisliked ? "currentColor" : "none"} stroke="currentColor" strokeWidth="2">
                         <path d="M10 15v4a3 3 0 0 0 3 3l4-9V2H5.72a2 2 0 0 0-2 1.7l-1.38 9a2 2 0 0 0 2 2.3zm7-13h3a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-3" />

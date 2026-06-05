@@ -56,3 +56,8 @@ export async function getMoviesByGenre(genreName) {
   const res = await api.get(`/movies/genre/${encodeURIComponent(genreName)}`);
   return (res.data || []).map(mapMovieFromApi);
 }
+
+export async function rateMovie(movieId, stars) {
+  const res = await api.post(`/movies/${movieId}/rate`, { stars });
+  return res.data;
+}

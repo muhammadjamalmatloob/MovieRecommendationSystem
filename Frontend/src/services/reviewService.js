@@ -8,20 +8,20 @@ export async function createReview(movieId, reviewText) {
   return res.data;
 }
 
-export async function editReview(mongoId, reviewText) {
-  const res = await api.put(`/reviews/edit/${mongoId}`, {
+export async function editReview(reviewId, reviewText) {
+  const res = await api.put(`/reviews/edit/${reviewId}`, {
     review_text: reviewText,
   });
   return res.data;
 }
 
-export async function deleteReview(mongoId) {
-  const res = await api.delete(`/reviews/${mongoId}`);
+export async function deleteReview(reviewId) {
+  const res = await api.delete(`/reviews/${reviewId}`);
   return res.data;
 }
 
-export async function likeReview(mongoId) {
-  const res = await api.post(`/reviews/like/${mongoId}`);
+export async function likeReview(reviewId) {
+  const res = await api.post(`/reviews/like/${reviewId}`);
   return res.data;
 }
 

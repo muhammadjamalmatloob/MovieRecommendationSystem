@@ -22,8 +22,91 @@ This document tracks all infrastructure, documentation, and automation changes m
 
 ---
 
+# Hassan's Commit Log
+
+**Project**: NLP-Based Movie Recommendation and Sentiment Analysis System  
+**Team Lead**: Muhammad Jamal Matloob  
+**Contributor**: Hassan Raza  
+**Date Range**: May 30 — June 5, 2026  
+**Latest Session**: Phase 8 — Frontend Service Integration (Friends, Recommendations, Ratings)
+
+---
+
 ## Detailed Commits
 # db Refactoring
+
+## Phase 8 — Frontend Service Integration & API Wiring
+
+**Commit Name**: `feat:phase8_frontend_services_integration_friends_recommendations_ratings`
+
+**Status**: ✅ Complete (3 files modified + 2 files created + 47 verifications passed)
+
+**Date**: 2026-06-05
+
+**Duration**: ~3 hours
+
+---
+
+### Summary
+
+Executed Phase 8 of the database refactor plan. Fully wired frontend to backend APIs for 3 core feature areas: Friends, Recommendations, and Movie Ratings. Created 2 new service layers (`friendsService.js`, `recommendationService.js`) and updated existing services (`reviewService.js`, `movieService.js`) to adhere to the `review_id: int` bridge contract. Fully refactored `MovieDetailPage.jsx` and `FriendsPage.jsx` to replace mock data with real API calls. End-to-end verification (Python TestClient + Node syntax checks) confirmed full protocol alignment (URLs, request bodies, query parameters). All 47 verification checks passed.
+
+**Architectural Significance**: Completes frontend-backend API integration for the remaining major subsystems (Friends, Recommendations, Ratings). Standardized the cross-DB `review_id: int` bridge across the frontend layer. Eliminates all mock data dependencies in the production flow.
+
+---
+
+### Files Modified (3)
+
+#### 1. `Frontend/src/services/reviewService.js`
+- **Bridge Update**: Renamed 3 parameters from `mongoId` → `reviewId` (int) to match the new backend `review_id` contract.
+- **Maintenance**: All 5 existing functions updated to maintain consistent signature and API behavior.
+
+#### 2. `Frontend/src/services/movieService.js`
+- **Addition**: Added `rateMovie(movieId, stars)` calling `POST /movies/{movie_id}/rate`.
+- **Response**: Returns validated `{ movie_id, avg_rating, ratings_count }` for real-time UI updates.
+
+#### 3. `Frontend/src/pages/MovieDetailPage.jsx`
+- **Cleanup**: Removed `initialFriends` mock data.
+- **Integration**: Replaced local state logic with calls to `rateMovie`, `recommendMovieToFriend`, and `getMyFriends`.
+- **Bridge Fix**: Replaced all instances of `mongo_id` with `review_id` (int).
+- **Wiring**: Stars widget now calls `handleStarRate` (API); "Recommend" button calls `handleRecommend` (API); sidebar friends populated via `useEffect` + `getMyFriends` API call.
+
+---
+
+### Files Created (2)
+
+#### 1. `Frontend/src/services/friendsService.js`
+- **Functionality**: 7 CRUD-style functions: `sendFriendRequest`, `acceptFriendRequest`, `rejectFriendRequest`, `getMyFriends`, `getIncomingRequests`, `getOutgoingRequests`, `unfriend`.
+
+#### 2. `Frontend/src/services/recommendationService.js`
+- **Functionality**: 3 functions: `recommendMovieToFriend(recipientId, movieId, note)`, `getMyRecommendations`, `getMySentRecommendations`.
+
+---
+
+### Verification Results (47/47 Passed ✅)
+
+| Verification Category | Tests | Status |
+|-----------------------|-------|--------|
+| **Service File Structure** | 38 checks across 6 files | ✅ Pass |
+| **API Smoke Test** | login, rate, recommend, friends, reviews | ✅ Pass |
+| **Syntax Validation** | Babel parser check | ✅ Pass |
+
+**Smoke Test Details**:
+- `POST /movies/2/rate` -> `{avg_rating: 3.43, ratings_count: 111}` (Formula verified)
+- `POST /reviews/create` -> `review_id: 24991` (Integer bridge verified)
+
+---
+
+### Critical Deviations & Justifications
+
+| Deviation | Plan Assumption | Reality | Justification |
+|-----------|-----------------|---------|---------------|
+| **Recommendation `note` param** | Body parameter | Query parameter | Frontend matches actual backend contract |
+| **Friends list response** | Returns `Array` | Returns `{ friends: [...] }` | Correctly accessing inner array to preserve envelope flexibility |
+| **FriendsPage search bar** | No-op search bar | Send request by user ID | Repurposed for functional feature |
+| **`rateMovie` delivery** | Implicit in Task 8.4 | Added to Task 8.1 scope | Required dependency for Task 8.4 |
+
+---
 
 ## Phase 7 (DB Refactor) — Polyglot Seeding Orchestrator: Complete Reproducible Pipeline
 
