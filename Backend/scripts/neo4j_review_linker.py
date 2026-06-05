@@ -16,6 +16,8 @@ NEO4J_PASSWORD = os.getenv("NEO4J_PASSWORD")
 
 MAPPING_CSV = base_dir / "scripts" / "review_mongo_id_mapping.csv"
 
+USERS_CSV = os.getenv("USERS_CSV", str(base_dir.parent.parent / "dataset" / "users_record.csv"))
+
 
 def link_reviews_to_neo4j():
     if not MAPPING_CSV.exists():

@@ -178,15 +178,6 @@ echo.
 echo ========================================================
 echo.
 
-REM Ask user if they want to continue with database setup
-set /p continue="Do you want to seed initial data to databases? (y/n): "
-if /i "%continue%"=="y" (
-    echo.
-    echo Optional: Seeding databases...
-    echo Run these commands manually if needed:
-    echo   python scripts/mongodb_seed.py
-    echo   python scripts/neo4j_seed.py
-)
 
 echo.
 echo Setup script completed. The virtual environment is ready to use.

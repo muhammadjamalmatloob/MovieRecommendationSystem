@@ -41,10 +41,12 @@ def seed_mongodb():
     df['userId'] = pd.to_numeric(df['userId'], errors='coerce')
     df = df.dropna(subset=['userId', 'movieId', 'sentiment_result', 'review_text'])
 
-    print("Inserting reviews into MongoDB (without userId/movieId)...")
+    print("Inserting reviews into MongoDB (with userId/movieId for direct lookup)...")
     documents = []
     for _, row in df.iterrows():
         documents.append({
+            "user_id": int(row['userId']),
+            "movie_id": int(row['movieId']),
             "review_text": str(row['review_text']),
             "sentiment_result": int(row['sentiment_result']),
             "likes_count": 0
@@ -56,16 +58,28 @@ def seed_mongodb():
 
         mapping_file = base_dir / "scripts" / "review_mongo_id_mapping.csv"
         with open(mapping_file, "w") as f:
-            f.write("userId,movieId,mongo_id\n")
+            f.write("userId,movieId,mongo_id,sentiment\n")
             for idx, (_, row) in enumerate(df.iterrows()):
                 mongo_id = str(result.inserted_ids[idx])
-                f.write(f"{int(row['userId'])},{int(row['movieId'])},{mongo_id}\n")
+                f.write(f"{int(row['userId'])},{int(row['movieId'])},{mongo_id},{int(row['sentiment_result'])}\n")
         print(f"Mapping written to {mapping_file}")
     else:
         print("No reviews to insert.")
 
-    reviews_coll.create_index("sentiment_result")
-    reviews_coll.create_index("likes_count")
+    # Drop old indexes if they exist (ignore errors)
+    try:
+        reviews_coll.drop_index("sentiment_result_1")
+    except Exception:
+        pass
+    try:
+        reviews_coll.drop_index("likes_count_1")
+    except Exception:
+        pass
+
+    # Create optimized indexes for direct lookup pattern
+    reviews_coll.create_index("movie_id")
+    reviews_coll.create_index("user_id")
+    reviews_coll.create_index([("movie_id", 1), ("sentiment_result", 1)])
 
     client.close()
     print("MongoDB seeded successfully!")
