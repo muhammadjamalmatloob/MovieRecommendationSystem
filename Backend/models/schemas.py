@@ -29,3 +29,15 @@ class UserResponse(BaseModel):
     profile: Optional[str] = None
     created_at: Optional[datetime] = None
 
+
+class UserUpdateRequest(BaseModel):
+    first_name: Optional[str] = None
+    second_name: Optional[str] = None
+    email: Optional[str] = None
+    profile: Optional[str] = None
+
+
+class PasswordUpdateRequest(BaseModel):
+    current_password: str
+    new_password: str
+

@@ -6,10 +6,11 @@ from neo4j import Session as Neo4jSession
 from starlette import status
 from datetime import timedelta
 from pathlib import Path
+import asyncio
 import uuid
 import random
 
-from models.schemas import CreateUserRequest, Token, UserResponse
+from models.schemas import CreateUserRequest, Token, UserResponse, UserUpdateRequest, PasswordUpdateRequest
 from database.pgsql_database import SessionLocal
 from database.neo4j_database import get_neo4j_session
 from models.pgsql_models import Users
@@ -109,21 +110,104 @@ async def get_current_user_profile(
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
-    # Neo4j friend count — non-fatal: degrade to 0 if graph DB is unavailable
-    try:
-        friend_count = neo4j_db.run(
+    # Neo4j friend count — runs in a thread pool so it never blocks the event loop.
+    # Times out after 3 seconds; degrades gracefully to friends=0.
+    def _get_friend_count():
+        result = neo4j_db.run(
             "MATCH (u:User {id: $user_id})-[:FRIENDS_WITH]->(f:User) RETURN count(f) AS cnt",
             user_id=current_user["id"]
         ).single()
-        if friend_count:
-            user.friends = friend_count["cnt"]
+        return result["cnt"] if result else 0
+
+    try:
+        loop = asyncio.get_event_loop()
+        cnt = await asyncio.wait_for(
+            loop.run_in_executor(None, _get_friend_count),
+            timeout=3.0
+        )
+        if cnt:
+            user.friends = cnt
             db.commit()
             db.refresh(user)
     except Exception:
-        # Neo4j offline or node missing — return user with friends=0
+        # Neo4j offline, timeout, or node missing — return user with friends=0
         pass
 
     return user
+
+
+@users_router.patch("/me", response_model=UserResponse)
+async def update_current_user_profile(
+    current_user: Annotated[dict, Depends(get_current_user)],
+    db: db_dependency,
+    update_data: UserUpdateRequest
+):
+    user = db.query(Users).filter(Users.id == current_user["id"]).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+        
+    if update_data.first_name is not None:
+        first_name = update_data.first_name.strip()
+        if not first_name or len(first_name) > 50:
+            raise HTTPException(status_code=400, detail="Invalid first name.")
+        user.first_name = first_name
+        
+    if update_data.second_name is not None:
+        second_name = update_data.second_name.strip()
+        if not second_name or len(second_name) > 50:
+            raise HTTPException(status_code=400, detail="Invalid second name.")
+        user.second_name = second_name
+        
+    if update_data.email is not None:
+        email = update_data.email.strip()
+        import re
+        if not re.match(r"^[^\s@]+@[^\s@]+\.[^\s@]+$", email):
+            raise HTTPException(status_code=400, detail="Invalid email address.")
+        user.email = email
+        
+    if update_data.profile is not None:
+        profile = update_data.profile.strip()
+        import re
+        if not re.match(r"^Avatar(?:[1-9]|[1-4][0-9]|5[0-6])\.svg$", profile):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid avatar selection. Must be one of Avatar1.svg through Avatar56.svg."
+            )
+        user.profile = profile
+        
+    db.commit()
+    db.refresh(user)
+    return user
+
+
+@users_router.patch("/me/password", status_code=status.HTTP_200_OK)
+async def update_current_user_password(
+    current_user: Annotated[dict, Depends(get_current_user)],
+    db: db_dependency,
+    password_data: PasswordUpdateRequest
+):
+    user = db.query(Users).filter(Users.id == current_user["id"]).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+        
+    if not verify_password(password_data.current_password, user.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Current password is incorrect."
+        )
+        
+    new_password = password_data.new_password
+    if not new_password or len(new_password) < 8:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="New password must be at least 8 characters long."
+        )
+        
+    user.password_hash = hash_password(new_password)
+    db.commit()
+    return {"message": "Password updated successfully"}
+
+
 
 
 UPLOAD_DIR = Path(__file__).resolve().parent.parent.parent / "Frontend" / "public" / "avatars"

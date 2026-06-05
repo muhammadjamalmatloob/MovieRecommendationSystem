@@ -19,6 +19,7 @@ NEO4J_AUTH = (NEO4J_USER, NEO4J_PASSWORD)
 MOVIES_CSV = os.getenv("MOVIES_CSV")
 CREDITS_CSV = os.getenv("CREDITS_CSV")
 KEYWORDS_CSV = os.getenv("KEYWORDS_CSV")
+USERS_CSV = os.getenv("USERS_CSV")
 
 
 def safe_json_parse(val):
@@ -42,10 +43,38 @@ def seed_neo4j():
     with driver.session(database="moviedb") as session:
         print("Configuring Graph Constraints...")
         session.run("CREATE CONSTRAINT IF NOT EXISTS FOR (m:Movie) REQUIRE m.id IS UNIQUE")
+        session.run("CREATE CONSTRAINT IF NOT EXISTS FOR (u:User) REQUIRE u.id IS UNIQUE")
         session.run("CREATE CONSTRAINT IF NOT EXISTS FOR (a:Actor) REQUIRE a.id IS UNIQUE")
         session.run("CREATE CONSTRAINT IF NOT EXISTS FOR (d:Director) REQUIRE d.id IS UNIQUE")
         session.run("CREATE CONSTRAINT IF NOT EXISTS FOR (g:Genre) REQUIRE g.name IS UNIQUE")
         session.run("CREATE CONSTRAINT IF NOT EXISTS FOR (k:Keyword) REQUIRE k.name IS UNIQUE")
+
+    # Seed all User nodes from users_record.csv (must exist before friendships)
+    if USERS_CSV and os.path.exists(USERS_CSV):
+        print(f"Seeding (:User) nodes from {USERS_CSV}...")
+        df_u = pd.read_csv(USERS_CSV)
+        df_u.columns = [c.strip() for c in df_u.columns]
+        user_cypher = """
+        UNWIND $batch AS u
+        MERGE (user:User {id: u.id})
+        SET user.username = u.username, user.name = u.name
+        """
+        user_batch = []
+        with driver.session(database="moviedb") as session:
+            for _, row in df_u.iterrows():
+                user_batch.append({
+                    "id": int(row['userId']),
+                    "username": str(row['username']),
+                    "name": str(row['name'])
+                })
+                if len(user_batch) >= 200:
+                    session.run(user_cypher, batch=user_batch)
+                    user_batch = []
+            if user_batch:
+                session.run(user_cypher, batch=user_batch)
+        print(f"Seeded {len(df_u)} (:User) nodes in Neo4j.")
+    else:
+        print(f"WARNING: USERS_CSV not found at {USERS_CSV}. Social graph seeding may fail.")
 
     print("Processing and merging Movie Catalog IDs...")
     df_m = pd.read_csv(MOVIES_CSV, low_memory=False)
@@ -120,7 +149,7 @@ def seed_neo4j():
     print("Seeding sample social graph ([:FRIENDS_WITH])...")
     sample_friends_cypher = """
     MATCH (u1:User), (u2:User)
-    WHERE u1.id < u2.id AND rand() < 0.3
+    WHERE u1.id < u2.id AND rand() < 0.03
     MERGE (u1)-[:FRIENDS_WITH]->(u2)
     MERGE (u2)-[:FRIENDS_WITH]->(u1)
     """

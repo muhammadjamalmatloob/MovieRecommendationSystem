@@ -2,10 +2,12 @@ from fastapi import APIRouter, Depends, HTTPException, status, Query
 from typing import Annotated, List
 from sqlalchemy.orm import Session
 from neo4j import Session as Neo4jSession
+import asyncio
 
 from routers.auth import get_current_user
 from database.neo4j_database import get_neo4j_session
 from database.pgsql_database import SessionLocal
+from database.redis_cache import get_redis_client
 from models.pgsql_models import Movies, UserWatchlists
 from models.pgsql_schemas import MovieResponse
 
@@ -25,6 +27,25 @@ def get_db():
         db.close()
 
 db_dependency = Annotated[Session, Depends(get_db)]
+
+def _redis_watchlist_key(user_id: int) -> str:
+    return f"user:{user_id}:watchlist"
+
+def _sync_redis_watchlist_add(user_id: int, movie_id: int):
+    r = get_redis_client()
+    if r:
+        try:
+            r.sadd(_redis_watchlist_key(user_id), movie_id)
+        except Exception as e:
+            print(f"[Redis Warning] Failed to add to cache: {e}")
+
+def _sync_redis_watchlist_remove(user_id: int, movie_id: int):
+    r = get_redis_client()
+    if r:
+        try:
+            r.srem(_redis_watchlist_key(user_id), movie_id)
+        except Exception as e:
+            print(f"[Redis Warning] Failed to remove from cache: {e}")
 
 @router.get("/", response_model=List[MovieResponse])
 async def get_watchlist(
@@ -65,17 +86,24 @@ async def add_to_watchlist(
     db.add(new_watchlist)
     db.commit()
 
-    # Mirror: Neo4j
-    neo4j_db.run(
-        """
-        MATCH (u:User {id: $uid})
-        MATCH (m:Movie {id: $mid})
-        MERGE (u)-[w:WANT_TO_WATCH]->(m)
-        ON CREATE SET w.added_at = timestamp()
-        """,
-        uid=user["id"],
-        mid=movie_id
-    )
+    # Mirror: Neo4j (non-blocking, best-effort — PostgreSQL is source of truth)
+    try:
+        loop = asyncio.get_event_loop()
+        loop.run_in_executor(None, lambda: neo4j_db.run(
+            """
+            MATCH (u:User {id: $uid})
+            MATCH (m:Movie {id: $mid})
+            MERGE (u)-[w:WANT_TO_WATCH]->(m)
+            ON CREATE SET w.added_at = timestamp()
+            """,
+            uid=user["id"],
+            mid=movie_id
+        ).consume())
+    except Exception:
+        pass
+
+    # Cache: Redis write-through
+    _sync_redis_watchlist_add(user["id"], movie_id)
 
     return {"status": "added", "movie_id": movie_id}
 
@@ -98,15 +126,22 @@ async def remove_from_watchlist(
     db.delete(existing)
     db.commit()
 
-    # Mirror: Neo4j
-    neo4j_db.run(
-        """
-        MATCH (u:User {id: $uid})-[w:WANT_TO_WATCH]->(m:Movie {id: $mid})
-        DELETE w
-        """,
-        uid=user["id"],
-        mid=movie_id
-    )
+    # Mirror: Neo4j (non-blocking, best-effort — PostgreSQL is source of truth)
+    try:
+        loop = asyncio.get_event_loop()
+        loop.run_in_executor(None, lambda: neo4j_db.run(
+            """
+            MATCH (u:User {id: $uid})-[w:WANT_TO_WATCH]->(m:Movie {id: $mid})
+            DELETE w
+            """,
+            uid=user["id"],
+            mid=movie_id
+        ).consume())
+    except Exception:
+        pass
+
+    # Cache: Redis write-through remove
+    _sync_redis_watchlist_remove(user["id"], movie_id)
 
     return None
 
@@ -116,7 +151,16 @@ async def is_in_watchlist(
     user: user_dependency,
     db: db_dependency
 ):
-    # O(log N) lookup in PostgreSQL
+    # O(1) lookup via Redis cache (fallback to PostgreSQL)
+    r = get_redis_client()
+    if r:
+        try:
+            is_member = r.sismember(_redis_watchlist_key(user["id"]), movie_id)
+            return {"in_watchlist": bool(is_member)}
+        except Exception as e:
+            print(f"[Redis Warning] Cache lookup failed, falling back to PostgreSQL: {e}")
+
+    # Fallback: O(log N) lookup in PostgreSQL
     existing = db.query(UserWatchlists).filter(
         UserWatchlists.user_id == user["id"],
         UserWatchlists.movie_id == movie_id
