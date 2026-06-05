@@ -21,6 +21,7 @@ class Movies(Base):
 
     id = Column(Integer, primary_key=True)
     imdb_id = Column(VARCHAR(15), unique=True, nullable=True)
+    tmdb_id = Column(Integer, unique=True, nullable=True, index=True)
     title = Column(Text, nullable=False)
     tagline = Column(Text, nullable=True)
     overview = Column(Text, nullable=True)
@@ -29,6 +30,7 @@ class Movies(Base):
     language = Column(VARCHAR(50), default="English")  
     review_count = Column(Integer, default=0)
     avg_rating = Column(REAL, default=0.0)
+    ratings_count = Column(Integer, default=0)
     poster_url = Column(VARCHAR(255), nullable=True)
     trailer_url = Column(VARCHAR(255), nullable=True)
     director = Column(Text, nullable=True)

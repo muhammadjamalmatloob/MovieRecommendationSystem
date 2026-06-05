@@ -3,9 +3,7 @@ from pymongo.collection import Collection
 from neo4j import Session as Neo4jSession
 from typing import Annotated, Optional
 from sqlalchemy.orm import Session
-from bson.objectid import ObjectId
 import asyncio
-
 
 from routers.auth import get_current_user
 from database.mongodb_database import get_mongo_reviews
@@ -13,16 +11,14 @@ from database.neo4j_database import get_neo4j_session
 from database.pgsql_database import SessionLocal
 from models.mongo_schemas import ReviewCreate, ReviewUpdate
 from models.pgsql_models import Movies, Users
-
-
 from services import sentiment_service
+
 
 router = APIRouter(
     prefix="/reviews",
     tags=["reviews"]
 )
 
-# Shared Dependencies
 mongo_dependency = Annotated[Collection, Depends(get_mongo_reviews)]
 neo4j_dependency = Annotated[Neo4jSession, Depends(get_neo4j_session)]
 user_dependency = Annotated[dict, Depends(get_current_user)]
@@ -39,42 +35,27 @@ def get_db():
 db_dependency = Annotated[Session, Depends(get_db)]
 
 
-# ---------------------------------------------------------------------------
-# Helper: run any blocking Neo4j lambda in a thread pool with a timeout.
-# This prevents sync neo4j_db.run() calls from freezing the uvicorn event loop.
-# ---------------------------------------------------------------------------
 async def _neo4j(fn, timeout: float = 3.0):
     loop = asyncio.get_event_loop()
     return await asyncio.wait_for(loop.run_in_executor(None, fn), timeout=timeout)
 
 
-def _update_movie_stats_sync(movie_id: int, mongo_coll: Collection):
-    pipeline = [
-        {"$match": {"movie_id": movie_id}},
-        {"$group": {
-            "_id": None,
-            "count": {"$sum": 1},
-            "avg": {"$avg": "$sentiment_result"}
-        }}
-    ]
-    result = list(mongo_coll.aggregate(pipeline))
-
+def _update_movie_review_count_sync(movie_id: int, mongo_coll: Collection) -> None:
+    """Refresh Movies.review_count from Mongo (does NOT touch avg_rating;
+    avg_rating is stars-based and updated by the rate endpoint, per Phase 6 Task 6.2)."""
     db = SessionLocal()
     try:
-        if result:
-            stats = result[0]
-            db.query(Movies).filter(Movies.id == movie_id).update({
-                Movies.review_count: stats["count"],
-                Movies.avg_rating: round(stats["avg"], 2)
-            })
-        else:
-            db.query(Movies).filter(Movies.id == movie_id).update({
-                Movies.review_count: 0,
-                Movies.avg_rating: 0.0
-            })
+        count = mongo_coll.count_documents({"movie_id": movie_id})
+        db.query(Movies).filter(Movies.id == movie_id).update({
+            Movies.review_count: count
+        })
         db.commit()
     finally:
         db.close()
+
+
+async def update_movie_review_count_bg(movie_id: int, mongo_coll: Collection):
+    await asyncio.to_thread(_update_movie_review_count_sync, movie_id, mongo_coll)
 
 
 @router.post("/create", status_code=status.HTTP_201_CREATED)
@@ -85,17 +66,33 @@ async def create_movie_review(
     neo4j_db: neo4j_dependency,
     db: db_dependency
 ):
+    movie = db.query(Movies).filter(Movies.id == review_in.movie_id).first()
+    if not movie:
+        raise HTTPException(status_code=404, detail="Movie not found.")
+
     sentiment_flag = sentiment_service.analyze_text_sentiment(review_in.review_text)
 
-    insert_result = mongo_coll.insert_one({
+    def _next_review_id_sync() -> int:
+        latest = mongo_coll.find_one(
+            filter={"review_id": {"$type": "number"}},
+            sort=[("review_id", -1)],
+            projection={"review_id": 1, "_id": 0}
+        )
+        return int(latest["review_id"]) + 1 if latest and "review_id" in latest else 1
+
+    next_review_id = await asyncio.to_thread(_next_review_id_sync)
+
+    mongo_coll.insert_one({
+        "review_id": next_review_id,
         "user_id": user["id"],
         "movie_id": review_in.movie_id,
+        "tmdb_id": movie.tmdb_id,
         "review_text": review_in.review_text,
         "sentiment_result": sentiment_flag,
-        "likes_count": 0
+        "likes_count": 0,
+        "created_at": None
     })
 
-    mongo_id_str = str(insert_result.inserted_id)
     sentiment_label = "Positive" if sentiment_flag == 1 else "Negative"
 
     try:
@@ -103,27 +100,30 @@ async def create_movie_review(
             """
             MERGE (u:User {id: $user_id})
             MERGE (m:Movie {id: $movie_id})
-            MERGE (rev:Review {mongo_id: $mongo_id})
-            SET rev.sentiment = $sentiment
+            MERGE (rev:Review {review_id: $review_id})
+            SET rev.sentiment  = $sentiment,
+                rev.tmdb_id    = $tmdb_id,
+                rev.created_at = coalesce(rev.created_at, datetime())
             MERGE (rev)-[:ABOUT_MOVIE]->(m)
             MERGE (u)-[:WROTE]->(rev)
             """,
             user_id=user["id"],
             movie_id=review_in.movie_id,
-            mongo_id=mongo_id_str,
+            review_id=next_review_id,
+            tmdb_id=movie.tmdb_id,
             sentiment=sentiment_label
         ).consume())
     except Exception:
-        pass  # Neo4j offline — MongoDB write is the source of truth
+        pass
 
-    # Fire background stat refresh AFTER neo4j MERGE
-    asyncio.create_task(update_movie_stats_bg(review_in.movie_id, mongo_coll, neo4j_db))
+    asyncio.create_task(update_movie_review_count_bg(review_in.movie_id, mongo_coll))
 
     return {
         "message": "Review recorded successfully",
         "review": {
-            "mongo_id": mongo_id_str,
+            "review_id": next_review_id,
             "user_id": user["id"],
+            "movie_id": review_in.movie_id,
             "review_text": review_in.review_text,
             "sentiment_result": sentiment_flag,
             "likes_count": 0
@@ -131,9 +131,9 @@ async def create_movie_review(
     }
 
 
-@router.put("/edit/{mongo_id}", status_code=status.HTTP_200_OK)
+@router.put("/edit/{review_id}", status_code=status.HTTP_200_OK)
 async def edit_movie_review(
-    mongo_id: str,
+    review_id: int,
     review_edit: ReviewUpdate,
     user: user_dependency,
     mongo_coll: mongo_dependency,
@@ -142,23 +142,23 @@ async def edit_movie_review(
 ):
     try:
         ownership = await _neo4j(lambda: neo4j_db.run(
-            "MATCH (u:User {id: $user_id})-[:WROTE]->(rev:Review {mongo_id: $mongo_id}) "
+            "MATCH (u:User {id: $user_id})-[:WROTE]->(rev:Review {review_id: $review_id}) "
             "OPTIONAL MATCH (rev)-[:ABOUT_MOVIE]->(m:Movie) "
-            "RETURN rev.mongo_id AS found, m.id AS movie_id",
+            "RETURN rev.review_id AS found, m.id AS movie_id",
             user_id=user["id"],
-            mongo_id=mongo_id
+            review_id=review_id
         ).single())
     except Exception:
         ownership = None
 
-    if not ownership or not ownership.get("found"):
+    if not ownership or ownership.get("found") is None:
         raise HTTPException(status_code=404, detail="Review not found or edit permission denied.")
 
     movie_id = ownership.get("movie_id")
     new_sentiment_flag = sentiment_service.analyze_text_sentiment(review_edit.review_text)
 
     mongo_coll.update_one(
-        {"_id": ObjectId(mongo_id)},
+        {"review_id": review_id},
         {"$set": {
             "review_text": review_edit.review_text,
             "sentiment_result": new_sentiment_flag
@@ -169,33 +169,32 @@ async def edit_movie_review(
 
     try:
         await _neo4j(lambda: neo4j_db.run(
-            "MATCH (rev:Review {mongo_id: $mongo_id}) SET rev.sentiment = $sentiment",
-            mongo_id=mongo_id,
+            "MATCH (rev:Review {review_id: $review_id}) SET rev.sentiment = $sentiment",
+            review_id=review_id,
             sentiment=new_label
         ).consume())
     except Exception:
         pass
 
     if movie_id:
-        asyncio.create_task(update_movie_stats_bg(movie_id, mongo_coll, neo4j_db))
+        asyncio.create_task(update_movie_review_count_bg(movie_id, mongo_coll))
 
     return {"message": "Review modified successfully", "new_sentiment": new_label}
 
 
-@router.post("/like/{mongo_id}", status_code=status.HTTP_200_OK)
+@router.post("/like/{review_id}", status_code=status.HTTP_200_OK)
 async def like_movie_review(
-    mongo_id: str,
+    review_id: int,
     user: user_dependency,
     mongo_coll: mongo_dependency,
     neo4j_db: neo4j_dependency
 ):
-    # Step 1: Check if the user already liked this review
     try:
         existing = await _neo4j(lambda: neo4j_db.run(
-            "MATCH (u:User {id: $user_id})-[l:LIKED]->(r:Review {mongo_id: $mongo_id}) "
+            "MATCH (u:User {id: $user_id})-[l:LIKED]->(r:Review {review_id: $review_id}) "
             "RETURN count(l) AS cnt",
             user_id=user["id"],
-            mongo_id=mongo_id
+            review_id=review_id
         ).single())
     except Exception:
         existing = None
@@ -203,20 +202,18 @@ async def like_movie_review(
     if existing and existing["cnt"] > 0:
         return {"message": "You have already liked this review resource."}
 
-    # Step 2: Create the LIKED relationship (user hasn't liked yet)
     try:
         await _neo4j(lambda: neo4j_db.run(
-            "MATCH (u:User {id: $user_id}), (r:Review {mongo_id: $mongo_id}) "
-            "CREATE (u)-[:LIKED {timestamp: timestamp()}]->(r)",
+            "MATCH (u:User {id: $user_id}), (r:Review {review_id: $review_id}) "
+            "MERGE (u)-[l:LIKED]->(r) ON CREATE SET l.timestamp = timestamp()",
             user_id=user["id"],
-            mongo_id=mongo_id
+            review_id=review_id
         ).consume())
     except Exception:
         pass
 
-    # Step 3: Atomically increment the likes counter in MongoDB
     mongo_coll.update_one(
-        {"_id": ObjectId(mongo_id)},
+        {"review_id": review_id},
         {"$inc": {"likes_count": 1}}
     )
 
@@ -227,13 +224,11 @@ async def like_movie_review(
 async def get_movie_reviews(
     movie_id: int,
     mongo_coll: mongo_dependency,
-    neo4j_db: neo4j_dependency,
     filter_type: Optional[str] = "all"
 ):
     if filter_type not in ("all", "positive", "negative"):
         raise HTTPException(status_code=400, detail="Invalid filter_type. Must be 'all', 'positive', or 'negative'.")
 
-    # Direct MongoDB query using indexed movie_id field (O(1) single round-trip)
     query = {"movie_id": movie_id}
     if filter_type == "positive":
         query["sentiment_result"] = 1
@@ -245,8 +240,7 @@ async def get_movie_reviews(
     if not docs:
         return {"movie_id": movie_id, "filter_applied": filter_type, "reviews": []}
 
-    # Single batch PostgreSQL user lookup for all unique user_ids
-    user_ids = list(set(doc["user_id"] for doc in docs if "user_id" in doc))
+    user_ids = list({doc["user_id"] for doc in docs if "user_id" in doc})
     db = SessionLocal()
     try:
         user_rows = db.query(Users).filter(Users.id.in_(user_ids)).all() if user_ids else []
@@ -262,7 +256,7 @@ async def get_movie_reviews(
         sent_val = doc.get("sentiment_result", 0)
 
         reviews.append({
-            "mongo_id": str(doc["_id"]),
+            "review_id": doc.get("review_id"),
             "user_id": uid,
             "username": user_info["username"],
             "user_avatar": user_info["user_avatar"],
@@ -275,9 +269,9 @@ async def get_movie_reviews(
     return {"movie_id": movie_id, "filter_applied": filter_type, "reviews": reviews}
 
 
-@router.delete("/{mongo_id}", status_code=status.HTTP_200_OK)
+@router.delete("/{review_id}", status_code=status.HTTP_200_OK)
 async def delete_movie_review(
-    mongo_id: str,
+    review_id: int,
     user: user_dependency,
     mongo_coll: mongo_dependency,
     neo4j_db: neo4j_dependency,
@@ -285,39 +279,31 @@ async def delete_movie_review(
 ):
     try:
         ownership = await _neo4j(lambda: neo4j_db.run(
-            "MATCH (u:User {id: $user_id})-[:WROTE]->(rev:Review {mongo_id: $mongo_id}) "
+            "MATCH (u:User {id: $user_id})-[:WROTE]->(rev:Review {review_id: $review_id}) "
             "OPTIONAL MATCH (rev)-[:ABOUT_MOVIE]->(m:Movie) "
-            "RETURN rev.mongo_id AS found, m.id AS movie_id",
+            "RETURN rev.review_id AS found, m.id AS movie_id",
             user_id=user["id"],
-            mongo_id=mongo_id
+            review_id=review_id
         ).single())
     except Exception:
         ownership = None
 
-    if not ownership or not ownership.get("found"):
+    if not ownership or ownership.get("found") is None:
         raise HTTPException(status_code=404, detail="Review not found or delete permission denied.")
 
     movie_id = ownership.get("movie_id")
 
-    mongo_coll.delete_one({"_id": ObjectId(mongo_id)})
+    mongo_coll.delete_one({"review_id": review_id})
 
     try:
         await _neo4j(lambda: neo4j_db.run(
-            "MATCH (rev:Review {mongo_id: $mongo_id}) DETACH DELETE rev",
-            mongo_id=mongo_id
+            "MATCH (rev:Review {review_id: $review_id}) DETACH DELETE rev",
+            review_id=review_id
         ).consume())
     except Exception:
         pass
 
     if movie_id:
-        asyncio.create_task(update_movie_stats_bg(movie_id, mongo_coll, neo4j_db))
+        asyncio.create_task(update_movie_review_count_bg(movie_id, mongo_coll))
 
     return {"message": "Review deleted successfully"}
-
-
-async def update_movie_stats_bg(
-    movie_id: int,
-    mongo_coll: Collection,
-    neo4j_db: Neo4jSession
-):
-    await asyncio.to_thread(_update_movie_stats_sync, movie_id, mongo_coll)

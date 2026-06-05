@@ -5,11 +5,14 @@ from typing import Annotated
 
 from routers.auth import get_current_user, get_db
 from database.pgsql_database import engine, Base, SessionLocal
+from database.pgsql_migrations import ensure_phase1_columns
 import models.pgsql_models as pgsql_models
 import routers.auth as auth
 import routers.movies as movies
 import routers.reviews as reviews
 import routers.watchlist as watchlist
+import routers.friends as friends
+import routers.recommendations as recommendations
 from models.pgsql_schemas import MovieInsert, MovieResponse
 
 app = FastAPI()
@@ -18,7 +21,10 @@ app.include_router(auth.users_router)
 app.include_router(movies.router)
 app.include_router(reviews.router)
 app.include_router(watchlist.router)
+app.include_router(friends.router)
+app.include_router(recommendations.router)
 pgsql_models.Base.metadata.create_all(bind=engine)
+ensure_phase1_columns(engine)
 
 # ADD CORS MIDDLEWARE 
 app.add_middleware(

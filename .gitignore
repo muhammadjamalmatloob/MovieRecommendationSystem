@@ -105,8 +105,9 @@ lerna-debug.log*
 # =========================
 # instructions for agents
 # =========================
-
+opencode.json
 agents.md
+.roo/
 
 # =========================
 # datasets
@@ -120,6 +121,7 @@ dataset/
 # =========================
 
 plan.md
+db_refactor_plan.md
 
 # =========================
 # testing files
@@ -131,3 +133,4 @@ backend/test_hang.py
 backend/test_phase6.py
 backend/verify_login_fix.py
 backend/diag_bcrypt.py
+AppData/
