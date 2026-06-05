@@ -1,104 +1,155 @@
 @echo off
-REM seed_all.bat — Orchestrates all 5 seeders in strict relational order
-REM Usage (from Backend/ dir): scripts\seed_all.bat
-REM Usage (from scripts/ dir): seed_all.bat
-REM Requires: venv activated (pip install -r requirements.txt)
+REM ============================================================
+REM seed_all.bat — Orchestrates all 12 seeders in strict order.
+REM Usage:   Backend\scripts\seed_all.bat
+REM Equiv:   bash Backend/scripts/seed_all.sh
+REM
+REM Pipeline:
+REM   Phase 1 (PGSQL Foundation):  movies, genres, movie-genres, users
+REM   Phase 2 (PGSQL Derived):     watchlists
+REM   Phase 3 (MongoDB):            reviews
+REM   Phase 4 (Neo4j):             movies, genres, edges, users, friends,
+REM                                reviews, ratings, likes, watchlist mirror
+REM   Phase 5 (Redis):             watchlist cache
+REM
+REM All seeders are idempotent — re-running produces the same end state.
+REM ============================================================
 
-REM Resolve absolute paths regardless of CWD
+setlocal EnableExtensions EnableDelayedExpansion
+
+REM ---- Locate script directory (handles spaces in paths) ----
 set "SCRIPT_DIR=%~dp0"
-REM Strip trailing backslash from SCRIPT_DIR
 if "%SCRIPT_DIR:~-1%"=="\" set "SCRIPT_DIR=%SCRIPT_DIR:~0,-1%"
 
-REM Backend dir is parent of scripts dir
-for %%I in ("%SCRIPT_DIR%\..") do set "BACKEND_DIR=%%~fI"
-for %%I in ("%BACKEND_DIR%\..") do set "PROJECT_DIR=%%~fI"
-set "DATASET_DIR=%PROJECT_DIR%\dataset"
+REM ---- Resolve project root and dataset dir ----
+for %%I in ("%SCRIPT_DIR%") do set "BACKEND_DIR=%%~dpI"
+set "DATASET_DIR=%BACKEND_DIR%..\dataset"
 
-REM Set environment variables for CSV paths (overrides .env values)
-set "MOVIES_CSV=%DATASET_DIR%\movies_metadata.csv"
-set "CREDITS_CSV=%DATASET_DIR%\credits.csv"
+REM ---- Resolve Python interpreter (prefer project venv, then PATH) ----
+set "PYTHON_EXE="
+if exist "%BACKEND_DIR%venv\Scripts\python.exe" set "PYTHON_EXE=%BACKEND_DIR%venv\Scripts\python.exe"
+if not defined PYTHON_EXE (
+    where py >nul 2>&1
+    if not errorlevel 1 set "PYTHON_EXE=py"
+)
+if not defined PYTHON_EXE (
+    where python >nul 2>&1
+    if not errorlevel 1 set "PYTHON_EXE=python"
+)
+if not defined PYTHON_EXE (
+    echo [ERROR] No Python interpreter found. Activate Backend\venv or install Python.
+    exit /b 1
+)
+
+echo ============================================================
+echo  Polyglot Movie Recommendation System - 12-Step Seed Pipeline
+echo ============================================================
+echo  Backend : %BACKEND_DIR%
+echo  Dataset : %DATASET_DIR%
+echo  Python  : %PYTHON_EXE%
+echo.
+
+REM ---- Export dataset env vars (shared across all 12 seeders) ----
+set "MOVIES_UPDATED_CSV=%DATASET_DIR%\movies_updated.csv"
+set "GENRES_CSV=%DATASET_DIR%\genres.csv"
+set "MOVIE_GENRES_CSV=%DATASET_DIR%\movie-genres.csv"
+set "USERS_CSV=%DATASET_DIR%\users.csv"
+set "RATINGS_CSV=%DATASET_DIR%\ratings.csv"
+set "REVIEWS_CSV_UPDATED=%DATASET_DIR%\reviews_with_metadata_updated.csv"
+set "REVIEW_LIKES_CSV=%DATASET_DIR%\review_likes_dummy.csv"
+set "USER_FRIENDS_CSV=%DATASET_DIR%\user_friends.csv"
 set "KEYWORDS_CSV=%DATASET_DIR%\keywords.csv"
-set "REVIEWS_CSV=%DATASET_DIR%\reviews_with_metadata.csv"
-set "USERS_CSV=%DATASET_DIR%\users_record.csv"
+set "CREDITS_CSV=%DATASET_DIR%\credits.csv"
+set "MOVIES_CSV=%DATASET_DIR%\movies_updated.csv"
+set "REVIEWS_CSV=%DATASET_DIR%\reviews_with_metadata_updated.csv"
 
-set "PYTHON_EXE=%BACKEND_DIR%\venv\Scripts\python.exe"
+REM ============================================================
+REM  Phase 1: PGSQL Foundation
+REM ============================================================
+echo --- Phase 1: PGSQL Foundation ---
 
-echo === Phase 9 Unified Seeding Pipeline ===
-echo.
-echo Backend dir : %BACKEND_DIR%
-echo Dataset dir : %DATASET_DIR%
-echo Python      : %PYTHON_EXE%
-echo.
-
-REM Verify Python exists
-if not exist "%PYTHON_EXE%" (
-    echo ERROR: venv Python not found at %PYTHON_EXE%
-    echo Make sure you have created and activated the venv from the Backend/ directory.
-    exit /b 1
-)
-
-REM Verify dataset files exist
-if not exist "%MOVIES_CSV%" (
-    echo ERROR: movies_metadata.csv not found at %MOVIES_CSV%
-    exit /b 1
-)
-if not exist "%USERS_CSV%" (
-    echo ERROR: users_record.csv not found at %USERS_CSV%
-    exit /b 1
-)
-if not exist "%REVIEWS_CSV%" (
-    echo ERROR: reviews_with_metadata.csv not found at %REVIEWS_CSV%
-    exit /b 1
-)
-
-echo Step 1/5: PostgreSQL Movies ^& Genres Seeding...
+echo [Step 1.1/12] pgsql_movie_seed.py
 "%PYTHON_EXE%" "%SCRIPT_DIR%\pgsql_movie_seed.py"
-if %ERRORLEVEL% neq 0 (
-    echo FAILED at Step 1 - PostgreSQL movie seeding
-    exit /b 1
-)
-echo Step 1/5 DONE.
-echo.
+if errorlevel 1 goto :abort
 
-echo Step 2/5: PostgreSQL Users Seeding...
+echo [Step 1.2/12] pgsql_genre_seed.py
+"%PYTHON_EXE%" "%SCRIPT_DIR%\pgsql_genre_seed.py"
+if errorlevel 1 goto :abort
+
+echo [Step 1.3/12] pgsql_movie_genre_seed.py
+"%PYTHON_EXE%" "%SCRIPT_DIR%\pgsql_movie_genre_seed.py"
+if errorlevel 1 goto :abort
+
+echo [Step 1.4/12] pgsql_user_seed.py
 "%PYTHON_EXE%" "%SCRIPT_DIR%\pgsql_user_seed.py"
-if %ERRORLEVEL% neq 0 (
-    echo FAILED at Step 2 - PostgreSQL user seeding
-    exit /b 1
-)
-echo Step 2/5 DONE.
-echo.
+if errorlevel 1 goto :abort
 
-echo Step 3/5: MongoDB Reviews Seeding...
+REM ============================================================
+REM  Phase 2: PGSQL Derived
+REM ============================================================
+echo.
+echo --- Phase 2: PGSQL Derived ---
+
+echo [Step 2/12] pgsql_watchlist_seed.py
+"%PYTHON_EXE%" "%SCRIPT_DIR%\pgsql_watchlist_seed.py"
+if errorlevel 1 goto :abort
+
+REM ============================================================
+REM  Phase 3: MongoDB
+REM ============================================================
+echo.
+echo --- Phase 3: MongoDB ---
+
+echo [Step 3/12] mongodb_seed.py
 "%PYTHON_EXE%" "%SCRIPT_DIR%\mongodb_seed.py"
-if %ERRORLEVEL% neq 0 (
-    echo FAILED at Step 3 - MongoDB review seeding
-    exit /b 1
-)
-echo Step 3/5 DONE.
-echo.
+if errorlevel 1 goto :abort
 
-echo Step 4/5: Neo4j Catalog + Social Graph Seeding...
+REM ============================================================
+REM  Phase 4: Neo4j
+REM ============================================================
+echo.
+echo --- Phase 4: Neo4j ---
+
+echo [Step 4.1/12] neo4j_seed.py
 "%PYTHON_EXE%" "%SCRIPT_DIR%\neo4j_seed.py"
-if %ERRORLEVEL% neq 0 (
-    echo FAILED at Step 4 - Neo4j catalog seeding
-    exit /b 1
-)
-echo Step 4/5 DONE.
-echo.
+if errorlevel 1 goto :abort
 
-echo Step 5/5: Neo4j Review Linker (mongo_id bridge)...
+echo [Step 4.2/12] neo4j_review_linker.py
 "%PYTHON_EXE%" "%SCRIPT_DIR%\neo4j_review_linker.py"
-if %ERRORLEVEL% neq 0 (
-    echo FAILED at Step 5 - Neo4j review linking
-    exit /b 1
-)
-echo Step 5/5 DONE.
-echo.
+if errorlevel 1 goto :abort
 
-echo ============================================
-echo  All 5 seeders completed successfully!
-echo ============================================
+echo [Step 4.3/12] neo4j_rating_seed.py
+"%PYTHON_EXE%" "%SCRIPT_DIR%\neo4j_rating_seed.py"
+if errorlevel 1 goto :abort
+
+echo [Step 4.4/12] neo4j_likes_seed.py
+"%PYTHON_EXE%" "%SCRIPT_DIR%\neo4j_likes_seed.py"
+if errorlevel 1 goto :abort
+
+echo [Step 4.5/12] neo4j_watchlist_mirror.py
+"%PYTHON_EXE%" "%SCRIPT_DIR%\neo4j_watchlist_mirror.py"
+if errorlevel 1 goto :abort
+
+REM ============================================================
+REM  Phase 5: Redis
+REM ============================================================
 echo.
-echo Verification counts:
-"%PYTHON_EXE%" -c "import sys; sys.path.insert(0,'%BACKEND_DIR%'); from dotenv import load_dotenv; load_dotenv('%BACKEND_DIR%\\.env'); from database.pgsql_database import SessionLocal; from models.pgsql_models import Movies, Users, Genres; db=SessionLocal(); print(f'  PostgreSQL Movies : {db.query(Movies).count()}'); print(f'  PostgreSQL Users  : {db.query(Users).count()}'); print(f'  PostgreSQL Genres : {db.query(Genres).count()}'); db.close()"
+echo --- Phase 5: Redis ---
+
+echo [Step 5/12] redis_watchlist_seed.py
+"%PYTHON_EXE%" "%SCRIPT_DIR%\redis_watchlist_seed.py"
+if errorlevel 1 goto :abort
+
+echo.
+echo ============================================================
+echo  All 12 seeders completed successfully!
+echo ============================================================
+endlocal
+exit /b 0
+
+:abort
+echo.
+echo [ERROR] Pipeline aborted due to a failing step.
+echo Fix the failing seeder and re-run.
+endlocal
+exit /b 1

@@ -107,6 +107,7 @@ lerna-debug.log*
 # =========================
 opencode.json
 agents.md
+.roo/
 
 # =========================
 # datasets
