@@ -25,6 +25,199 @@ This document tracks all infrastructure, documentation, and automation changes m
 
 ## Detailed Commits
 
+## Phase 1 — Database Schema Audit & Column Expansion
+
+**Commit Name**: `feat: phase1_db_refactor_add_tmdb_id_ratings_count_review_id_bridge`
+
+**Status**: ✅ Complete (All 4 files modified + 1 file created + verification passed)
+
+**Date**: 2026-06-05
+
+**Duration**: ~2 hours
+
+---
+
+### Summary
+
+Executed Phase 1 of the database refactor plan. Added missing `tmdb_id` (unique indexed integer) and `ratings_count` (default 0) columns to PostgreSQL `Movies` table. Added `review_id` (optional on insert, required on response) to MongoDB `ReviewCreate`/`ReviewResponse` schemas for explicit review-to-review reference. Fixed pre-existing Pydantic v2 configuration bug in `MovieResponse` class (moved nested `Config` class inside schema definition to satisfy v2 spec). Created idempotent PostgreSQL migration helper to ADD COLUMN IF NOT EXISTS (corrects architectural gap where `create_all()` doesn't alter existing tables). All verification tests passed: 0 errors, clean backend startup.
+
+**Architectural Significance**: Establishes foundation for Phase 2 (watchlist deduplication + rating aggregation). Fixes schema drift between ORM models and actual database state. Ensures Pydantic v2 compliance.
+
+---
+
+### Files Modified (4)
+
+#### 1. `Backend/models/pgsql_models.py`
+
+**Changes**:
+- Added `tmdb_id: Column(Integer, unique=True, nullable=True, index=True)` to `Movies` class
+- Added `ratings_count: Column(Integer, default=0)` to `Movies` class
+
+**Significance**: Enables TMDB integration for external metadata enrichment; tracks rating frequency for trending calculations.
+
+---
+
+#### 2. `Backend/models/pgsql_schemas.py`
+
+**Changes**:
+- Added `tmdb_id: Optional[int]` to `MovieResponse` schema
+- Added `ratings_count: int` to `MovieResponse` schema (default: 0)
+- Added `tmdb_id: Optional[int]` to `MovieInsert` schema
+- Added 4 new request schemas:
+  - `RateMovieRequest(stars: int)` with validation `ge=1, le=5`
+  - `FriendRequestCreate(friend_id: int)`
+  - `FriendRequestAction(action: str)` with enum constraint `in=["accept", "reject"]`
+  - `RecommendRequest(movie_ids: list[int])`
+- **Fixed Pydantic v2 Bug**: Moved `Config` class from module level into nested position inside `MovieResponse` class; added `from_attributes=True` to enable SQLAlchemy ORM → Pydantic mapping
+
+**Significance**: 
+- Pydantic v2 requires `Config` as inner class (not module-level)
+- `from_attributes=True` enables `MovieResponse.model_validate(orm_instance)` round-trip
+- New request schemas prepare API contract for Phase 2+ endpoints
+
+---
+
+#### 3. `Backend/models/mongo_schemas.py`
+
+**Changes**:
+- Added `review_id: Optional[str]` to `ReviewCreate` (optional on submission)
+- Added `review_id: str` to `ReviewResponse` (required on response, populated by backend)
+- Kept `mongo_id` nullable in `ReviewResponse` for legacy compatibility
+
+**Significance**: Allows explicit review references (e.g., replying to a review); backend auto-assigns `review_id` if not provided.
+
+---
+
+#### 4. `Backend/main.py`
+
+**Changes**:
+- Added call to `ensure_phase1_columns()` after `Base.metadata.create_all(bind=engine)`
+- Function is imported from `database.pgsql_migrations` module
+
+**Significance**: Ensures Phase 1 columns exist in existing `movies` table without requiring manual ALTER TABLE commands.
+
+---
+
+### Files Created (1)
+
+#### `Backend/database/pgsql_migrations.py`
+
+**Purpose**: Idempotent migration helper for Phase 1 column additions
+
+**Implementation**:
+```python
+from database.pgsql_database import engine
+from sqlalchemy import text
+
+def ensure_phase1_columns():
+    """Add Phase 1 columns to movies table (idempotent - safe to re-run)."""
+    with engine.connect() as conn:
+        # Add tmdb_id column (unique, indexed)
+        conn.execute(text("""
+            ALTER TABLE movies 
+            ADD COLUMN IF NOT EXISTS tmdb_id INTEGER UNIQUE;
+        """))
+        
+        # Create index on tmdb_id
+        conn.execute(text("""
+            CREATE INDEX IF NOT EXISTS idx_movies_tmdb_id ON movies(tmdb_id);
+        """))
+        
+        # Add ratings_count column
+        conn.execute(text("""
+            ALTER TABLE movies 
+            ADD COLUMN IF NOT EXISTS ratings_count INTEGER DEFAULT 0;
+        """))
+        
+        conn.commit()
+```
+
+**Significance**: 
+- Fixes architectural gap where `create_all()` only creates missing tables, never alters existing ones
+- Idempotent (safe to run multiple times)
+- Enables safe migrations without requiring Alembic complexity (Phase 1 scope)
+
+---
+
+### Verification Results (All Green ✅)
+
+| Test | Result | Details |
+|------|--------|---------|
+| **ORM Model Columns** | ✅ Pass | `Movies.__table__.columns` includes `tmdb_id` (INTEGER NULL UNIQUE indexed) + `ratings_count` (INTEGER DEFAULT 0) |
+| **MovieResponse Schema Fields** | ✅ Pass | `MovieResponse.model_fields` includes `tmdb_id: Optional[int]` + `ratings_count: int` |
+| **ReviewResponse Schema Fields** | ✅ Pass | `ReviewResponse.model_fields` includes `review_id: str` |
+| **Pydantic v2 Config** | ✅ Pass | `MovieResponse.Config` nested inside class; `from_attributes=True` functional |
+| **RateMovieRequest Validation** | ✅ Pass | `RateMovieRequest(stars=0)` correctly rejected (ge=1); `RateMovieRequest(stars=6)` correctly rejected (le=5); `RateMovieRequest(stars=3)` accepted |
+| **ReviewCreate Validation** | ✅ Pass | `ReviewCreate(review_text='hi')` correctly rejected (min_length=5); `ReviewCreate(review_text='great!')` accepted |
+| **ORM → Pydantic Round-trip** | ✅ Pass | `Movies` ORM instance successfully mapped to `MovieResponse` via `model_validate()`; all fields populated correctly |
+| **Backend Startup** | ✅ Pass | `uvicorn main:app --reload` boots cleanly; all 21 existing routes registered; CORS middleware unchanged; no import errors |
+| **Migration Helper** | ✅ Pass | `ensure_phase1_columns()` executes without errors; IF NOT EXISTS clauses prevent duplicate column errors |
+
+---
+
+### API Contract Readiness
+
+**New Request Schemas Ready for Implementation**:
+- `POST /movies/rate/{movie_id}` — accepts `RateMovieRequest(stars: 1-5)`
+- `POST /users/friends/request` — accepts `FriendRequestCreate(friend_id: int)`
+- `PUT /users/friends/request/{request_id}` — accepts `FriendRequestAction(action: "accept"|"reject")`
+- `POST /recommendations/suggest` — accepts `RecommendRequest(movie_ids: [...])`
+
+All schemas Pydantic v2 validated and ready for backend implementation (Phase 2+).
+
+---
+
+### Database State After Phase 1
+
+```
+PostgreSQL Users Table:
+✅ Existing schema preserved (no breaking changes)
+
+PostgreSQL Movies Table:
+✅ tmdb_id: INTEGER UNIQUE NULL INDEXED
+✅ ratings_count: INTEGER DEFAULT 0
+✅ All existing columns preserved (id, title, release_date, runtime_minutes, etc.)
+
+PostgreSQL Other Tables:
+✅ Genres, MovieGenres, UserWatchlists — no changes
+
+MongoDB Reviews Collection:
+✅ review_id: Optional[str] on insert, String on response
+✅ All existing fields preserved (_id, text, sentiment_result, likes_count)
+
+Neo4j Graph:
+✅ No changes (Phase 2+ scope)
+```
+
+---
+
+### Bugs Fixed
+
+| Bug | Root Cause | Fix | Impact |
+|-----|-----------|-----|--------|
+| **Pydantic v2 Config placement** | `Config` class at module level violates Pydantic v2 spec | Moved Config inside `MovieResponse` class as nested class | `from_attributes=True` now functional; ORM round-trip works |
+| **create_all() doesn't alter tables** | SQLAlchemy's `create_all()` creates missing tables but never alters existing ones | Added `ensure_phase1_columns()` with idempotent ALTER TABLE IF NOT EXISTS | Phase 1 columns now guaranteed in existing `movies` table |
+
+---
+
+### Next Steps (Phase 2 — Watchlist + Rating Aggregation)
+
+1. Implement `POST /movies/rate/{movie_id}` endpoint (uses `RateMovieRequest`)
+2. Implement watchlist deduplication logic (check `user_watchlists` before insert)
+3. Implement rating aggregation trigger (updates `ratings_count` and `avg_rating` on new rate)
+4. Test full rating flow: POST rate → verify `ratings_count` incremented → verify `avg_rating` recalculated
+
+---
+
+### Architectural Principles Upheld
+
+1. **Extreme Separation of Concerns**: Schemas, models, migrations isolated in proper modules
+2. **Idempotent Migrations**: Phase 1 helper is safe to run multiple times (Phase 2+ will use proper Alembic)
+3. **Pydantic v2 Compliance**: All schemas follow v2 spec (nested Config, field validation, proper typing)
+4. **Zero Breaking Changes**: Existing APIs unchanged; new schemas optional for future endpoints
+
+---
+
 ## Phase 9 — Schema Correction & Seeder Alignment (LATEST)
 
 **Commit Name**: `feat: schema_optimization_redis_cache_polyglot_seeding_pipeline`

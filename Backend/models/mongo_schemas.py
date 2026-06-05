@@ -2,7 +2,8 @@ from pydantic import BaseModel, Field
 
 
 class ReviewCreate(BaseModel):
-    movie_id: int = Field(..., description="The ID of the movie being reviewed")
+    review_id: int | None = Field(None, description="Server-assigned cross-DB bridge ID; ignored by client")
+    movie_id: int = Field(..., description="The PGSQL ID of the movie being reviewed")
     review_text: str = Field(..., min_length=5, description="The raw textual content of the review")
 
 
@@ -11,7 +12,8 @@ class ReviewUpdate(BaseModel):
 
 
 class ReviewResponse(BaseModel):
-    mongo_id: str = Field(..., description="The MongoDB ObjectId as a 24-char hex string")
+    review_id: int = Field(..., description="The shared cross-DB bridge ID (integer)")
+    mongo_id: str | None = Field(None, description="MongoDB ObjectId hex string (deprecated bridge; nullable)")
     user_id: int = Field(..., description="The ID of the user who wrote the review")
     review_text: str
     sentiment_result: int = Field(..., description="0 for Negative, 1 for Positive")

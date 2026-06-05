@@ -5,6 +5,7 @@ from typing import Annotated
 
 from routers.auth import get_current_user, get_db
 from database.pgsql_database import engine, Base, SessionLocal
+from database.pgsql_migrations import ensure_phase1_columns
 import models.pgsql_models as pgsql_models
 import routers.auth as auth
 import routers.movies as movies
@@ -19,6 +20,7 @@ app.include_router(movies.router)
 app.include_router(reviews.router)
 app.include_router(watchlist.router)
 pgsql_models.Base.metadata.create_all(bind=engine)
+ensure_phase1_columns(engine)
 
 # ADD CORS MIDDLEWARE 
 app.add_middleware(

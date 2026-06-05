@@ -105,7 +105,7 @@ lerna-debug.log*
 # =========================
 # instructions for agents
 # =========================
-
+opencode.json
 agents.md
 
 # =========================
@@ -120,6 +120,7 @@ dataset/
 # =========================
 
 plan.md
+db_refactor_plan.md
 
 # =========================
 # testing files
