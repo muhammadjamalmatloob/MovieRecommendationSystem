@@ -4,7 +4,7 @@
 **Team Lead**: Muhammad Jamal Matloob  
 **Contributor**: Hassan Raza  
 **Date Range**: May 30 — June 5, 2026  
-**Latest Session**: Phase 5 — Redis Watchlist Mirror Seeding (Idempotent, Batch-Pipeline)
+**Latest Session**: Phase 6 — Recommendation System & Friend Lifecycle Integration
 
 ---
 
@@ -24,6 +24,83 @@ This document tracks all infrastructure, documentation, and automation changes m
 
 ## Detailed Commits
 # db Refactoring
+
+## Phase 6 — Recommendation System & Friend Lifecycle Integration
+
+**Commit Name**: `feat:phase6_recommendation_system_friends_lifecycle_full_integration`
+
+**Status**: ✅ Complete (4 files modified + 2 files created + 18 smoke tests passed)
+
+**Date**: 2026-06-05
+
+**Duration**: ~4 hours
+
+---
+
+### Summary
+
+Executed Phase 6 of the database refactor plan. Fully integrated Neo4j-based recommendation engine and social friend lifecycle. Replaced 4 stubbed TODOs with async-wrapper functions in `recommendation.py` (using `asyncio.to_thread`) and implemented a `hydrate_movies()` utility to join Neo4j results with full PGSQL `MovieResponse` objects (preventing N+1 queries). Added complete friend-lifecycle API (7 endpoints: request, accept, reject, list, unfriend, recommendations). Implemented `POST /movies/{movie_id}/rate` with incremental rating formula. All review endpoints refactored to use `review_id: int` bridge. All API calls non-blocking with 3s timeout and graceful degradation (empty results if Neo4j down).
+
+**Architectural Significance**: Completes recommendation and social graph functionality. Full polyglot integration: Neo4j (graph/traversals) + PGSQL (ORM hydrator) + MongoDB (review storage). Standardized API contracts using integer bridges.
+
+---
+
+### Files Modified (4)
+
+#### 1. `Backend/services/recommendation.py`
+- **Rewrite**: 17 → 154 lines.
+- **Implemented**: 4 async recommendation endpoints wrapping synchronous Neo4j queries.
+- **Hydrator**: Added `hydrate_movies()` helper to join raw Neo4j results with full `MovieResponse` objects.
+- **Graceful degradation**: Returns `[]` if Neo4j is unreachable (no crash).
+
+#### 2. `Backend/routers/reviews.py`
+- **Bridge Refactor**: All routes now use `review_id: int` (PostgreSQL/Neo4j) instead of `mongo_id: str` (MongoDB).
+- **Create**: Computes `max(review_id) + 1` atomically (via `asyncio.to_thread`).
+- **Stats Fix**: `_update_movie_review_count_sync` now updates only `review_count`, separating it from `avg_rating` (stars-based metric).
+
+#### 3. `Backend/routers/movies.py`
+- **Rate Endpoint**: Added `POST /movies/{movie_id}/rate` with incremental formula: `new_avg = ((old_avg * old_count) + stars) / (old_count + 1)`.
+- **Feed Integration**: 4 existing feed endpoints now use `recommendation.hydrate_movies()` for full object hydration.
+
+#### 4. `Backend/main.py`
+- Registered `friends` and `recommendations` routers (Total 32 routes).
+
+---
+
+### Files Created (2)
+
+#### 1. `Backend/routers/friends.py`
+- **Endpoints**: 7 friend-lifecycle: `friend-request`, `accept`, `reject`, `list` (with mutual-friend counts), `incoming`, `outgoing`, `unfriend`.
+- **Pattern**: Idempotent MERGE for friendship nodes.
+
+#### 2. `Backend/routers/recommendations.py`
+- **Endpoints**: 3 manual recommendation lifecycle: `send`, `list received` (with sender info), `list sent`.
+
+---
+
+### Critical Deviation (avg_rating source of truth)
+
+- **Issue**: Review flow background task vs. `POST /rate` endpoint both wrote to `avg_rating`.
+- **Resolution**: `avg_rating` (quality metric) is now exclusively owned by `POST /rate` (stars-based). The review background task now only updates `review_count` (based on review volume).
+
+---
+
+### Live Smoke Test Results (18 Passed)
+
+| # | Test | Status | Result |
+|---|------|--------|--------|
+| 1 | GET / (no auth) | ✅ | 401 |
+| 2 | POST /auth/token | ✅ | 200 OK |
+| 3 | GET /users/me | ✅ | 200 (9 fields) |
+| 4 | POST /movies/rate | ✅ | 200 (formula verified) |
+| 5 | POST /friends/request | ✅ | 200 |
+| 6 | POST /recommend/3 | ✅ | 200 |
+| 7-9| Friend/Recommendation APIs | ✅ | All functional |
+| 10-13| Movie Feeds | ✅ | Hydrated |
+| 14-16| Review CRUD | ✅ | 201/200 OK |
+| 17-18| Friend Requests | ✅ | 200 OK |
+
+---
 
 ## Phase 5 — Redis Watchlist Mirror Seeding
 
@@ -109,7 +186,9 @@ def seed_redis_watchlists():
 | **Redis environment** | Redis installed locally | Not installed | App uses fallback; happy-path verified with `fakeredis` |
 
 
+
 ---
+
 
 ## Phase 4 — Complete Neo4j Graph Build: Movies, Genres, Keywords, Credits, Users, Reviews, Ratings, Likes, Watchlist
 
