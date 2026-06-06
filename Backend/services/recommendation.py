@@ -44,21 +44,44 @@ LIMIT $limit
 """
 
 CYPHER_FOR_YOU = """
-MATCH (u:User {id: $user_id})-[my_r:RATED]->(m:Movie)
+// Strategy 1: User-Based Collaborative Filtering (Primary)
+OPTIONAL MATCH (u:User {id: $user_id})-[my_r:RATED]->(m:Movie)
 WHERE my_r.stars >= 4
-MATCH (similar_user:User)-[sim_r:RATED]->(m)
-WHERE sim_r.stars >= 4 AND similar_user <> u
+OPTIONAL MATCH (similar_user:User)-[sim_r:RATED]->(m)
+WHERE sim_r.stars >= 4 AND similar_user <> u AND u IS NOT NULL
 
-WITH similar_user, COUNT(m) AS similarity_score, u
+WITH u, similar_user, COUNT(m) AS similarity_score
+WHERE similar_user IS NOT NULL
 ORDER BY similarity_score DESC
 LIMIT 10
 
-MATCH (similar_user)-[rec_r:RATED]->(rec:Movie)
-WHERE rec_r.stars >= 4 AND NOT (u)-[:RATED]->(rec)
+OPTIONAL MATCH (similar_user)-[rec_r:RATED]->(rec:Movie)
+WHERE rec_r.stars >= 4 AND NOT (u)-[:RATED]->(rec) AND rec IS NOT NULL
 
-RETURN DISTINCT rec.id AS movie_id, rec.title AS title, SUM(similarity_score) AS score
-ORDER BY score DESC
-LIMIT $limit
+WITH u, rec, SUM(similarity_score) AS score
+WHERE rec IS NOT NULL
+WITH u, collect({movie_id: rec.id, title: rec.title, score: score}) AS primary_recs, count(rec) as primary_count
+
+// Strategy 2: Global Fallback (Highly Rated/Trending Movies across the entire platform)
+OPTIONAL MATCH (global_m:Movie)
+WHERE NOT (u)-[:RATED]->(global_m)
+OPTIONAL MATCH (:User)-[all_r:RATED]->(global_m)
+WITH u, primary_recs, primary_count, global_m, AVG(all_r.stars) AS avg_rating, COUNT(all_r) AS review_count
+WHERE avg_rating >= 4.0 OR (global_m.avg_rating >= 4.0) // Fallback checking node property if graph edges are light
+
+ORDER BY review_count DESC, avg_rating DESC
+LIMIT case when $limit > 20 then $limit else 20 end
+
+WITH primary_recs, collect({movie_id: global_m.id, title: global_m.title, score: 0}) AS global_recs
+
+// Combine both arrays (Collaborative Filtering first, then fill rest with Global Trending)
+WITH primary_recs + global_recs AS all_recs
+UNWIND all_recs AS r
+WITH r WHERE r.movie_id IS NOT NULL
+
+RETURN DISTINCT r.movie_id AS movie_id, r.title AS title, MAX(r.score) AS score
+ORDER BY score DESC, movie_id ASC
+LIMIT case when $limit > 20 then $limit else 20 end
 """
 
 CYPHER_FRIENDS_FEED = """
@@ -149,13 +172,26 @@ LIMIT $limit
 """
 
 CYPHER_TRENDING = """
-MATCH (u:User)-[r:RATED]->(m:Movie)
+MATCH (m:Movie)
+OPTIONAL MATCH (u:User)-[r:RATED]->(m)
 WHERE r.timestamp IS NOT NULL
   AND datetime(r.timestamp) > datetime() - duration({days: 30})
-WITH m, COUNT(r) AS recent_ratings, AVG(r.stars) AS avg_stars
-WITH m, recent_ratings, avg_stars, (recent_ratings * avg_stars) AS trending_score
-RETURN m.id AS movie_id, m.title AS title, recent_ratings, avg_stars
-ORDER BY trending_score DESC, avg_stars DESC
+WITH m, 
+     COUNT(r) AS recent_ratings, 
+     COALESCE(AVG(r.stars), 0) AS avg_stars
+
+// Calculate a trending score, falling back to a fraction of the movie's global metrics if recent activity is 0
+WITH m, recent_ratings, avg_stars,
+     CASE 
+       WHEN recent_ratings > 0 THEN (recent_ratings * avg_stars)
+       ELSE COALESCE(m.avg_rating, 0) * 0.1 + COALESCE(m.ratings_count, 0) * 0.01
+     END AS trending_score
+
+RETURN m.id AS movie_id, 
+       m.title AS title, 
+       recent_ratings, 
+       avg_stars
+ORDER BY trending_score DESC, avg_stars DESC, m.id ASC
 LIMIT $limit
 """
 
