@@ -9,6 +9,7 @@ from pathlib import Path
 import asyncio
 import uuid
 import random
+import re
 
 from models.schemas import CreateUserRequest, Token, UserResponse, UserUpdateRequest, PasswordUpdateRequest
 from database.pgsql_database import SessionLocal
@@ -72,7 +73,7 @@ async def create_user(db: db_dependency, create_user_request: CreateUserRequest)
             detail="Username or Email already registered."
         )
 
-    avatar_link = create_user_request.profile.strip() if create_user_request.profile else f"/avatars/Avatar{random.randint(1, 56)}.svg"
+    avatar_link = create_user_request.profile.strip() if create_user_request.profile else f"Avatar{random.randint(1, 56)}.svg"
 
     new_user = Users(
         first_name=create_user_request.first_name.strip(),
@@ -110,8 +111,6 @@ async def get_current_user_profile(
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
-    # Neo4j friend count — runs in a thread pool so it never blocks the event loop.
-    # Times out after 3 seconds; degrades gracefully to friends=0.
     def _get_friend_count():
         result = neo4j_db.run(
             "MATCH (u:User {id: $user_id})-[:FRIENDS_WITH]->(f:User) RETURN count(f) AS cnt",
@@ -130,107 +129,89 @@ async def get_current_user_profile(
             db.commit()
             db.refresh(user)
     except Exception:
-        # Neo4j offline, timeout, or node missing — return user with friends=0
         pass
 
     return user
 
+# =====================================================================
+# ADDED ENDPOINTS (PER SPECIFICATIONS IN neededAPIs.md)
+# =====================================================================
 
 @users_router.patch("/me", response_model=UserResponse)
-async def update_current_user_profile(
+async def update_user_profile(
     current_user: Annotated[dict, Depends(get_current_user)],
     db: db_dependency,
-    update_data: UserUpdateRequest
+    update_request: UserUpdateRequest
 ):
+    """
+    Updates user profile information in PostgreSQL.
+    Validates name lengths, email schemas, and verifies avatar strings against a strict whitelist.
+    """
     user = db.query(Users).filter(Users.id == current_user["id"]).first()
     if not user:
-        raise HTTPException(status_code=404, detail="User not found")
-        
-    if update_data.first_name is not None:
-        first_name = update_data.first_name.strip()
-        if not first_name or len(first_name) > 50:
-            raise HTTPException(status_code=400, detail="Invalid first name.")
-        user.first_name = first_name
-        
-    if update_data.second_name is not None:
-        second_name = update_data.second_name.strip()
-        if not second_name or len(second_name) > 50:
-            raise HTTPException(status_code=400, detail="Invalid second name.")
-        user.second_name = second_name
-        
-    if update_data.email is not None:
-        email = update_data.email.strip()
-        import re
-        if not re.match(r"^[^\s@]+@[^\s@]+\.[^\s@]+$", email):
-            raise HTTPException(status_code=400, detail="Invalid email address.")
-        user.email = email
-        
-    if update_data.profile is not None:
-        profile = update_data.profile.strip()
-        import re
-        if not re.match(r"^Avatar(?:[1-9]|[1-4][0-9]|5[0-6])\.svg$", profile):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User record not found in PostgreSQL.")
+
+    # Validate and patch fields if provided
+    if update_request.first_name is not None:
+        first_name_stripped = update_request.first_name.strip()
+        if not first_name_stripped or len(first_name_stripped) > 50:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="First name cannot be empty or exceed 50 characters.")
+        user.first_name = first_name_stripped
+
+    if update_request.second_name is not None:
+        second_name_stripped = update_request.second_name.strip()
+        if not second_name_stripped or len(second_name_stripped) > 50:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Second name cannot be empty or exceed 50 characters.")
+        user.second_name = second_name_stripped
+
+    if update_request.email is not None:
+        email_stripped = update_request.email.strip()
+        email_regex = r"^[^\s@]+@[^\s@]+\.[^\s@]+$"
+        if not re.match(email_regex, email_stripped):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid email format provided.")
+        user.email = email_stripped
+
+    if update_request.profile is not None:
+        profile_stripped = update_request.profile.strip()
+        # Whitelist verification pattern for Avatar1.svg through Avatar56.svg
+        avatar_regex = r"^Avatar([1-9]|[1-4][0-9]|5[0-6])\.svg$"
+        if not re.match(avatar_regex, profile_stripped):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Invalid avatar selection. Must be one of Avatar1.svg through Avatar56.svg."
             )
-        user.profile = profile
-        
+        user.profile = profile_stripped
+
     db.commit()
     db.refresh(user)
     return user
 
-
 @users_router.patch("/me/password", status_code=status.HTTP_200_OK)
-async def update_current_user_password(
+async def update_user_password(
     current_user: Annotated[dict, Depends(get_current_user)],
     db: db_dependency,
-    password_data: PasswordUpdateRequest
+    password_request: PasswordUpdateRequest
 ):
+    """
+    Securely checks existing password using bcrypt and assigns a fresh, hashed credential to PostgreSQL.
+    """
     user = db.query(Users).filter(Users.id == current_user["id"]).first()
     if not user:
-        raise HTTPException(status_code=404, detail="User not found")
-        
-    if not verify_password(password_data.current_password, user.password_hash):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Current password is incorrect."
-        )
-        
-    new_password = password_data.new_password
-    if not new_password or len(new_password) < 8:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="New password must be at least 8 characters long."
-        )
-        
-    user.password_hash = hash_password(new_password)
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User record not found.")
+
+    if not password_request.current_password or not password_request.new_password:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Current password and new password are required fields.")
+
+    # 1. Verify credentials against current database bcrypt hash
+    if not verify_password(password_request.current_password, user.password_hash):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Current password is incorrect.")
+
+    # 2. Check length boundaries for fresh password input
+    if len(password_request.new_password) < 8:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="New password must be at least 8 characters long.")
+
+    # 3. Securely update using system's default hashing rules
+    user.password_hash = hash_password(password_request.new_password)
     db.commit()
+
     return {"message": "Password updated successfully"}
-
-
-
-
-UPLOAD_DIR = Path(__file__).resolve().parent.parent.parent / "Frontend" / "public" / "avatars"
-UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-
-@users_router.post("/me/avatar", status_code=200)
-async def upload_avatar(
-    current_user: Annotated[dict, Depends(get_current_user)],
-    db: db_dependency,
-    file: UploadFile = File(...),
-):
-    if not file.content_type.startswith("image/"):
-        raise HTTPException(400, "Only image files are allowed.")
-    contents = await file.read()
-    if len(contents) > 1_000_000:
-        raise HTTPException(400, "File too large. Max 1MB.")
-
-    ext = Path(file.filename).suffix or ".png"
-    filename = f"user_{current_user['id']}_{uuid.uuid4().hex}{ext}"
-    filepath = UPLOAD_DIR / filename
-    filepath.write_bytes(contents)
-
-    avatar_url = f"/avatars/{filename}"
-    db.query(Users).filter(Users.id == current_user['id']).update({"profile": avatar_url})
-    db.commit()
-    return {"avatar_url": avatar_url}
