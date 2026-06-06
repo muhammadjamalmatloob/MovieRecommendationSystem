@@ -34,3 +34,8 @@ export async function unfriend(friendUserId) {
   const res = await api.delete(`/users/me/friends/${friendUserId}`);
   return res.data;
 }
+
+export async function getFriendSuggestions() {
+  const res = await api.get("/users/suggestions");
+  return res.data || [];
+}

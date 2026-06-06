@@ -1573,6 +1573,124 @@ button {
   font-variant-numeric: tabular-nums; /* Prevents text layout shifting when count changes */
 }
 
+.friends-page-layout {
+  display: flex;
+  gap: 32px;
+  align-items: flex-start;
+}
+
+.friends-main-column {
+  flex: 1;
+  min-width: 0;
+  max-width: 860px;
+}
+
+.friends-sidebar-column {
+  width: 320px;
+  flex-shrink: 0;
+  position: sticky;
+  top: 100px;
+  background: var(--bg-card);
+  border: 1px solid rgba(155, 93, 229, 0.18);
+  border-radius: var(--radius-md);
+  padding: 20px;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.15);
+}
+
+.friends-sidebar-column h3 {
+  margin-top: 0;
+  margin-bottom: 16px;
+  font-size: 1.1rem;
+  color: var(--text-base);
+}
+
+.suggestions-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: calc(100vh - 200px);
+  overflow-y: auto;
+  padding-right: 8px;
+}
+
+/* Custom scrollbar for suggestions */
+.suggestions-list::-webkit-scrollbar {
+  width: 6px;
+}
+.suggestions-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+.suggestions-list::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 4px;
+}
+.suggestions-list::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.suggestion-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px;
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.03);
+  transition: background 0.2s;
+}
+
+.suggestion-card:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.suggestion-info {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.suggestion-info img {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+.suggestion-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.suggestion-text strong {
+  font-size: 0.95rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.suggestion-text span {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.suggestion-card button {
+  background: var(--primary-gradient);
+  color: white;
+  border: none;
+  border-radius: var(--radius-sm);
+  padding: 6px 12px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: opacity 0.2s;
+}
+
+.suggestion-card button:hover {
+  opacity: 0.9;
+}
+
 /* --- UPDATED STRUCTURAL FRIENDS ROW ARCHITECTURE --- */
 
 .friends-row-layout {
@@ -1580,7 +1698,6 @@ button {
   flex-direction: column;
   gap: 12px;
   width: 100%;
-  max-width: 860px; /* Kept focused to keep row layout elegant and clean */
   margin-top: 8px;
 }
 

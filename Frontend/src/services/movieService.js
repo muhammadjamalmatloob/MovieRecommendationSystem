@@ -1,5 +1,18 @@
 import api from "./api";
 
+function getEmbedUrl(url) {
+  if (!url) return "";
+  let videoId = "";
+  if (url.includes("youtube.com/watch")) {
+    const match = url.match(/[?&]v=([^&]+)/);
+    if (match) videoId = match[1];
+  } else if (url.includes("youtu.be/")) {
+    const match = url.match(/youtu\.be\/([^?]+)/);
+    if (match) videoId = match[1];
+  }
+  return videoId ? `https://www.youtube.com/embed/${videoId}` : url;
+}
+
 /**
  * Map a raw movie object from the backend into the shape the UI expects.
  * Handles both flat objects and the {movie, score, ...} envelope
@@ -20,7 +33,7 @@ function mapMovieFromApi(raw) {
     backdrop: m.poster_url || "https://images.unsplash.com/photo-1536440136628-849c177e76a1?w=1600",
     poster: m.poster_url || "linear-gradient(135deg, #667eea 0%, #764ba2 100%)",
     stars: m.avg_rating ? Math.round(m.avg_rating * 5 * 10) / 10 : 0,
-    trailer: m.trailer_url || "",
+    trailer: getEmbedUrl(m.trailer_url),
     summary: m.overview || "",
     reviewSummary: "",
     tagline: m.tagline || "",
