@@ -133,10 +133,6 @@ async def get_current_user_profile(
 
     return user
 
-# =====================================================================
-# ADDED ENDPOINTS (PER SPECIFICATIONS IN neededAPIs.md)
-# =====================================================================
-
 @users_router.patch("/me", response_model=UserResponse)
 async def update_user_profile(
     current_user: Annotated[dict, Depends(get_current_user)],
