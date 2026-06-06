@@ -1,9 +1,10 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status, Query
 from neo4j import Session as Neo4jSession
 from typing import Annotated, List, Dict, Any
 from sqlalchemy.orm import Session
 import asyncio
 from datetime import datetime
+import re
 
 from models.pgsql_models import Users
 from routers.auth import get_current_user
@@ -331,3 +332,47 @@ async def get_people_you_may_know(
         limit=limit
     )
     return await hydrate_users(raw_suggestions)
+
+
+async def _neo4j(fn, timeout: float = 3.0):
+    loop = asyncio.get_event_loop()
+    return await asyncio.wait_for(loop.run_in_executor(None, fn), timeout=timeout)
+
+@router.get("/search", response_model=List[dict], status_code=status.HTTP_200_OK)
+async def search_users(
+    query: str = Query(..., min_length=1, description="Search term for username or name"),
+    neo4j_db: neo4j_dependency = Depends(get_neo4j_session)
+):
+    """
+    Search for users based on partial, case-insensitive matches against 
+    usernames or display names within Neo4j, returning fully hydrated profile data.
+    """
+    cleaned_query = query.strip()
+    if not cleaned_query:
+        return []
+
+    # Safe Neo4j case-insensitive regex pattern matching format
+    regex_pattern = f"(?i).*{re.escape(cleaned_query)}.*"
+
+    cypher_query = """
+    MATCH (u:User)
+    WHERE u.username =~ $regex 
+       OR u.name =~ $regex
+    RETURN DISTINCT u.id AS user_id
+    LIMIT 30
+    """
+
+    try:
+        records = await _neo4j(lambda: list(neo4j_db.run(cypher_query, regex=regex_pattern)))
+    except Exception as e:
+        raise HTTPException(status_code=503, detail=f"Neo4j user search unavailable: {e}")
+
+    # Format payload structural layout exactly as expected by hydrate_users: [{"user_id": id}, ...]
+    raw_user_results = [{"user_id": r["user_id"]} for r in records if r["user_id"] is not None]
+
+    if not raw_user_results:
+        return []
+
+    # Hydrate profile items via the structural user hydration method from services.recommendation
+    hydrated_users = hydrate_users(raw_user_results)
+    return hydrated_users
