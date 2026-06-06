@@ -8,7 +8,9 @@ import {
   rejectFriendRequest,
   sendFriendRequest,
   unfriend,
+  getFriendSuggestions,
 } from "../services/friendsService";
+import { avatarUrlFromName } from "../components/Sentix/AvatarPickerGrid";
 
 const FALLBACK_AVATAR = (uid) => `https://i.pravatar.cc/150?img=${(uid || 0) % 70}`;
 
@@ -17,27 +19,39 @@ export default function FriendsPage() {
   const [friends, setFriends] = useState([]);
   const [incoming, setIncoming] = useState([]);
   const [outgoing, setOutgoing] = useState([]);
+  const [suggestions, setSuggestions] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [suggestionsLoading, setSuggestionsLoading] = useState(true);
   const [error, setError] = useState(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [busyId, setBusyId] = useState(null);
 
   const reloadAll = async () => {
     setLoading(true);
+    setSuggestionsLoading(true);
     setError(null);
     try {
-      const [f, i, o] = await Promise.all([
-        getMyFriends(),
-        getIncomingRequests(),
-        getOutgoingRequests(),
+      const [f, i, o, s] = await Promise.all([
+        getMyFriends().catch(() => ({ friends: [] })),
+        getIncomingRequests().catch(() => ({ incoming_requests: [] })),
+        getOutgoingRequests().catch(() => ({ outgoing_requests: [] })),
+        getFriendSuggestions().catch(() => []),
       ]);
       setFriends((f && f.friends) || []);
       setIncoming((i && i.incoming_requests) || []);
       setOutgoing((o && o.outgoing_requests) || []);
+      setSuggestions(
+        (s || []).map((item) => ({
+          ...item.user,
+          mutual_friends: item.mutual_friends || [],
+          mutual_friends_count: item.mutual_friends ? item.mutual_friends.length : 0,
+        }))
+      );
     } catch (e) {
-      setError(e.message || "Failed to load friends.");
+      setError(e.message || "Failed to load friends data.");
     } finally {
       setLoading(false);
+      setSuggestionsLoading(false);
     }
   };
 
@@ -117,146 +131,197 @@ export default function FriendsPage() {
 
   return (
     <main className="page-shell friends-page">
-      <div className="view-tabs">
-        <div>
-          <h1>Friends</h1>
-          <form onSubmit={handleSend} className="search-bar search-bar--friends">
-            <Search size={18} className="text-muted" />
-            <input
-              type="text"
-              placeholder="Search or send a request to a user ID..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-            />
-            {searchQuery && (
-              <button type="button" onClick={() => setSearchQuery("")} style={{ color: "var(--text-muted)" }}>
-                ×
+      <div className="friends-page-layout">
+        {/* Left Column: Main Friends Content */}
+        <div className="friends-main-column">
+          <div className="view-tabs">
+            <div>
+              <h1>Friends</h1>
+              <form onSubmit={handleSend} className="search-bar search-bar--friends">
+                <Search size={18} className="text-muted" />
+                <input
+                  type="text"
+                  placeholder="Search or send a request to a user ID..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                />
+                {searchQuery && (
+                  <button type="button" onClick={() => setSearchQuery("")} style={{ color: "var(--text-muted)" }}>
+                    ×
+                  </button>
+                )}
+              </form>
+              {error && (
+                <p style={{ color: "var(--danger, #ef4444)", fontSize: "0.85rem", marginTop: "0.25rem" }}>
+                  {error}
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div className="friend-tabs">
+            {[
+              ["friends", "All friends", friends.length],
+              ["sent", "Requested", outgoing.length],
+              ["requests", "Requests", incoming.length],
+            ].map(([id, label, count]) => (
+              <button key={id} type="button" className={tab === id ? "active" : ""} onClick={() => setTab(id)}>
+                {label}
+                <span>{count}</span>
               </button>
-            )}
-          </form>
-          {error && (
-            <p style={{ color: "var(--danger, #ef4444)", fontSize: "0.85rem", marginTop: "0.25rem" }}>
-              {error}
-            </p>
+            ))}
+          </div>
+
+          {loading ? (
+            <p style={{ padding: "1rem", color: "var(--text-muted)" }}>Loading…</p>
+          ) : (
+            <>
+              {tab === "friends" && (
+                <div className="friends-row-layout">
+                  {filteredFriends.length === 0 ? (
+                    <p style={{ color: "var(--text-muted)" }}>No friends yet.</p>
+                  ) : (
+                    filteredFriends.map((friend) => (
+                      <article className="social-profile-row" key={friend.id}>
+                        <div className="profile-identity-block">
+                          <img src={avatarUrlFromName(friend.profile) || FALLBACK_AVATAR(friend.id)} alt={friend.name} className="social-avatar" />
+                          <div className="profile-text-meta">
+                            <h2>{friend.name || friend.username}</h2>
+                            <p>{friend.username} • <span className="mutual-count-highlight">{friend.mutual_friends_count || 0} mutual friends</span></p>
+                          </div>
+                        </div>
+                        <div className="profile-row-status">
+                          <span className="status-badge connected">
+                            <UserCheck size={14} /> Friends
+                          </span>
+                          <button
+                            type="button"
+                            className="action-ignore-btn"
+                            disabled={busyId === friend.id}
+                            onClick={() => handleUnfriend(friend.id)}
+                            style={{ marginLeft: "0.5rem" }}
+                          >
+                            {busyId === friend.id ? "..." : "Unfriend"}
+                          </button>
+                        </div>
+                      </article>
+                    ))
+                  )}
+                </div>
+              )}
+
+              {tab === "sent" && (
+                <div className="friends-row-layout">
+                  {filteredOutgoing.length === 0 ? (
+                    <p style={{ color: "var(--text-muted)" }}>No outgoing requests.</p>
+                  ) : (
+                    filteredOutgoing.map((request) => (
+                      <article className="social-profile-row" key={request.target_id}>
+                        <div className="profile-identity-block">
+                          <img src={avatarUrlFromName(request.profile) || FALLBACK_AVATAR(request.target_id)} alt={request.name} className="social-avatar" />
+                          <div className="profile-text-meta">
+                            <h2>{request.name || request.username}</h2>
+                            <p>{request.username}</p>
+                          </div>
+                        </div>
+                        <div className="profile-row-status">
+                          <span className="status-badge pending">Pending</span>
+                        </div>
+                      </article>
+                    ))
+                  )}
+                </div>
+              )}
+
+              {tab === "requests" && (
+                <div className="friends-row-layout">
+                  {filteredIncoming.length === 0 ? (
+                    <p style={{ color: "var(--text-muted)" }}>No incoming requests.</p>
+                  ) : (
+                    filteredIncoming.map((request) => (
+                      <article className="social-profile-row" key={request.requester_id}>
+                        <div className="profile-identity-block">
+                          <img src={avatarUrlFromName(request.profile) || FALLBACK_AVATAR(request.requester_id)} alt={request.name} className="social-avatar" />
+                          <div className="profile-text-meta">
+                            <h2>{request.name || request.username}</h2>
+                            <p>{request.username} • <span className="mutual-count-highlight">wants to be your friend</span></p>
+                          </div>
+                        </div>
+                        <div className="social-row-actions">
+                          <button
+                            type="button"
+                            className="action-accept-btn"
+                            disabled={busyId === request.requester_id}
+                            onClick={() => handleAccept(request.requester_id)}
+                          >
+                            {busyId === request.requester_id ? "..." : "Accept"}
+                          </button>
+                          <button
+                            type="button"
+                            className="action-ignore-btn"
+                            disabled={busyId === request.requester_id}
+                            onClick={() => handleReject(request.requester_id)}
+                          >
+                            Reject
+                          </button>
+                        </div>
+                      </article>
+                    ))
+                  )}
+                </div>
+              )}
+            </>
           )}
         </div>
+
+        {/* Right Column: Recommended Friends Sidebar */}
+        <aside className="friends-sidebar-column">
+          <h3>People you may know</h3>
+          {suggestionsLoading ? (
+            <p style={{ color: "var(--text-muted)", fontSize: "0.9rem" }}>Finding suggestions...</p>
+          ) : suggestions.length === 0 ? (
+            <p style={{ color: "var(--text-muted)", fontSize: "0.9rem" }}>No suggestions available right now.</p>
+          ) : (
+            <div className="suggestions-list">
+              {suggestions.map((user) => (
+                <div className="suggestion-card" key={user.id}>
+                  <div className="suggestion-info">
+                    <img 
+                      src={avatarUrlFromName(user.profile) || FALLBACK_AVATAR(user.id)} 
+                      alt={user.name || user.username} 
+                    />
+                    <div className="suggestion-text">
+                      <strong>{user.name || user.username}</strong>
+                      {user.mutual_friends_count > 0 ? (
+                        <span>{user.mutual_friends_count} mutual friends</span>
+                      ) : (
+                        <span>{user.username}</span>
+                      )}
+                    </div>
+                  </div>
+                  <button 
+                    type="button"
+                    disabled={busyId === user.id}
+                    onClick={async () => {
+                      setBusyId(user.id);
+                      try {
+                        await sendFriendRequest(user.id);
+                        await reloadAll();
+                      } catch (e) {
+                        setError(e.message);
+                      } finally {
+                        setBusyId(null);
+                      }
+                    }}
+                  >
+                    {busyId === user.id ? "..." : "Add"}
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </aside>
       </div>
-
-      <div className="friend-tabs">
-        {[
-          ["friends", "All friends", friends.length],
-          ["sent", "Requested", outgoing.length],
-          ["requests", "Requests", incoming.length],
-        ].map(([id, label, count]) => (
-          <button key={id} type="button" className={tab === id ? "active" : ""} onClick={() => setTab(id)}>
-            {label}
-            <span>{count}</span>
-          </button>
-        ))}
-      </div>
-
-      {loading ? (
-        <p style={{ padding: "1rem", color: "var(--text-muted)" }}>Loading…</p>
-      ) : (
-        <>
-          {tab === "friends" && (
-            <div className="friends-row-layout">
-              {filteredFriends.length === 0 ? (
-                <p style={{ color: "var(--text-muted)" }}>No friends yet.</p>
-              ) : (
-                filteredFriends.map((friend) => (
-                  <article className="social-profile-row" key={friend.id}>
-                    <div className="profile-identity-block">
-                      <img src={FALLBACK_AVATAR(friend.id)} alt={friend.name} className="social-avatar" />
-                      <div className="profile-text-meta">
-                        <h2>{friend.name || friend.username}</h2>
-                        <p>{friend.username} • <span className="mutual-count-highlight">{friend.mutual_friends_count || 0} mutual friends</span></p>
-                      </div>
-                    </div>
-                    <div className="profile-row-status">
-                      <span className="status-badge connected">
-                        <UserCheck size={14} /> Friends
-                      </span>
-                      <button
-                        type="button"
-                        className="action-ignore-btn"
-                        disabled={busyId === friend.id}
-                        onClick={() => handleUnfriend(friend.id)}
-                        style={{ marginLeft: "0.5rem" }}
-                      >
-                        {busyId === friend.id ? "..." : "Unfriend"}
-                      </button>
-                    </div>
-                  </article>
-                ))
-              )}
-            </div>
-          )}
-
-          {tab === "sent" && (
-            <div className="friends-row-layout">
-              {filteredOutgoing.length === 0 ? (
-                <p style={{ color: "var(--text-muted)" }}>No outgoing requests.</p>
-              ) : (
-                filteredOutgoing.map((request) => (
-                  <article className="social-profile-row" key={request.target_id}>
-                    <div className="profile-identity-block">
-                      <div className="social-avatar icon-fallback-avatar">
-                        <Users size={18} />
-                      </div>
-                      <div className="profile-text-meta">
-                        <h2>{request.name || request.username}</h2>
-                        <p>{request.username}</p>
-                      </div>
-                    </div>
-                    <div className="profile-row-status">
-                      <span className="status-badge pending">Pending</span>
-                    </div>
-                  </article>
-                ))
-              )}
-            </div>
-          )}
-
-          {tab === "requests" && (
-            <div className="friends-row-layout">
-              {filteredIncoming.length === 0 ? (
-                <p style={{ color: "var(--text-muted)" }}>No incoming requests.</p>
-              ) : (
-                filteredIncoming.map((request) => (
-                  <article className="social-profile-row" key={request.requester_id}>
-                    <div className="profile-identity-block">
-                      <img src={FALLBACK_AVATAR(request.requester_id)} alt={request.name} className="social-avatar" />
-                      <div className="profile-text-meta">
-                        <h2>{request.name || request.username}</h2>
-                        <p>{request.username} • <span className="mutual-count-highlight">wants to be your friend</span></p>
-                      </div>
-                    </div>
-                    <div className="social-row-actions">
-                      <button
-                        type="button"
-                        className="action-accept-btn"
-                        disabled={busyId === request.requester_id}
-                        onClick={() => handleAccept(request.requester_id)}
-                      >
-                        {busyId === request.requester_id ? "..." : "Accept"}
-                      </button>
-                      <button
-                        type="button"
-                        className="action-ignore-btn"
-                        disabled={busyId === request.requester_id}
-                        onClick={() => handleReject(request.requester_id)}
-                      >
-                        Reject
-                      </button>
-                    </div>
-                  </article>
-                ))
-              )}
-            </div>
-          )}
-        </>
-      )}
     </main>
   );
 }

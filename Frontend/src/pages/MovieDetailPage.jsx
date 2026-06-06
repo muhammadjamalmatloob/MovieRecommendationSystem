@@ -8,6 +8,7 @@ import { getBecauseYouWatched, rateMovie } from "../services/movieService";
 import { getMyFriends } from "../services/friendsService";
 import { recommendMovieToFriend } from "../services/recommendationService";
 import MovieRail from "../components/Sentix/MovieRail";
+import { avatarUrlFromName } from "../components/Sentix/AvatarPickerGrid";
 
 const FALLBACK_BACKDROP = "https://images.unsplash.com/photo-1536440136628-849c177e76a1?w=1600";
 const FALLBACK_POSTER = "linear-gradient(135deg, #9b5de5, #f72585)";
@@ -80,7 +81,7 @@ export default function MovieDetailPage() {
           id: f.id,
           name: f.name || f.username || `User #${f.id}`,
           username: f.username,
-          avatar: FALLBACK_AVATAR(f.id),
+          avatar: avatarUrlFromName(f.profile) || FALLBACK_AVATAR(f.id),
           mutual_friends_count: f.mutual_friends_count || 0,
         })));
       })
