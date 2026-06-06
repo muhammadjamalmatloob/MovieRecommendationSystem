@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from neo4j import Session as Neo4jSession
-from typing import Annotated
+from typing import Annotated, List
 import asyncio
 from datetime import datetime
 
