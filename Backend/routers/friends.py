@@ -1,12 +1,15 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from neo4j import Session as Neo4jSession
-from typing import Annotated, List
+from typing import Annotated, List, Dict, Any
+from sqlalchemy.orm import Session
 import asyncio
 from datetime import datetime
 
+from models.pgsql_models import Users
 from routers.auth import get_current_user
 from database.neo4j_database import get_neo4j_session
 from services.recommendation import hydrate_users, get_friend_recommendations
+from database.pgsql_database import SessionLocal
 
 
 router = APIRouter(
@@ -14,6 +17,14 @@ router = APIRouter(
     tags=["friends"]
 )
 
+def get_db():
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+
+db_dependency = Annotated[Session, Depends(get_db)]
 neo4j_dependency = Annotated[Neo4jSession, Depends(get_neo4j_session)]
 user_dependency = Annotated[dict, Depends(get_current_user)]
 
@@ -121,21 +132,36 @@ async def reject_friend_request(
     }
 
 
+def _get_postgres_user_meta(db: Session, user_ids: List[int]) -> Dict[int, Dict[str, Any]]:
+    if not user_ids:
+        return {}
+    rows = db.query(Users.id, Users.first_name, Users.second_name, Users.profile).filter(Users.id.in_(user_ids)).all()
+    
+    # Map out metadata by ID for O(1) correlation
+    return {
+        row.id: {
+            "name": f"{row.first_name or ''} {row.second_name or ''}".strip(),
+            "profile": row.profile
+        }
+        for row in rows
+    }
+
+
 @router.get("/me/friends", status_code=status.HTTP_200_OK)
 async def list_my_friends(
     current_user: user_dependency,
-    neo4j_db: neo4j_dependency
+    neo4j_db: neo4j_dependency,
+    db: db_dependency 
 ):
     try:
+        # Cypher matches friends and counts their mutual connections dynamically
         records = await _neo4j(lambda: list(neo4j_db.run(
             """
-            MATCH (me:User {id: $me})-[:FRIENDS_WITH]->(friend:User)
-            OPTIONAL MATCH (friend)-[:FRIENDS_WITH]->(mutual:User)<-[:FRIENDS_WITH]-(me)
-            WHERE mutual <> friend
-            WITH friend, count(DISTINCT mutual) AS mutual_count
-            RETURN friend.id    AS id,
+            MATCH (me:User {id: $me})-[:FRIENDS_WITH]-(friend:User)
+            OPTIONAL MATCH (friend)-[:FRIENDS_WITH]-(mutual:User)-[:FRIENDS_WITH]-(me)
+            WITH friend, COUNT(DISTINCT mutual) AS mutual_count
+            RETURN friend.id      AS id,
                    friend.username AS username,
-                   friend.name   AS name,
                    mutual_count
             ORDER BY friend.username
             """,
@@ -144,33 +170,46 @@ async def list_my_friends(
     except Exception as e:
         raise HTTPException(status_code=503, detail=f"Neo4j unavailable: {e}")
 
+    # Gather target friend IDs for a single collective query to PostgreSQL
+    target_friend_ids = [r["id"] for r in records]
+    user_meta_map = _get_postgres_user_meta(db, target_friend_ids)
+
+    friends_list = []
+    for r in records:
+        friend_id = r["id"]
+        friend_meta = user_meta_map.get(friend_id, {"name": None, "profile": None})
+        
+        friends_list.append({
+            "id": friend_id,
+            "username": r["username"],
+            "name": friend_meta["name"],
+            "profile": friend_meta["profile"],
+            "mutual_friends_count": int(r["mutual_count"] or 0)
+        })
+
     return {
         "user_id": current_user["id"],
-        "friends": [
-            {
-                "id": r["id"],
-                "username": r["username"],
-                "name": r["name"],
-                "mutual_friends_count": int(r["mutual_count"] or 0)
-            }
-            for r in records
-        ]
+        "friends": friends_list
     }
 
 
 @router.get("/me/friend-requests/incoming", status_code=status.HTTP_200_OK)
 async def list_incoming_friend_requests(
     current_user: user_dependency,
-    neo4j_db: neo4j_dependency
+    neo4j_db: neo4j_dependency,
+    db: db_dependency
 ):
     try:
+        # Matches incoming requests and computes mutual friends counts
         records = await _neo4j(lambda: list(neo4j_db.run(
             """
             MATCH (requester:User)-[r:FRIEND_REQUESTED]->(me:User {id: $me})
-            RETURN requester.id AS requester_id,
+            OPTIONAL MATCH (requester)-[:FRIENDS_WITH]-(mutual:User)-[:FRIENDS_WITH]-(me)
+            WITH requester, r, COUNT(DISTINCT mutual) AS mutual_count
+            RETURN requester.id       AS requester_id,
                    requester.username AS username,
-                   requester.name AS name,
-                   r.timestamp AS timestamp
+                   r.timestamp        AS timestamp,
+                   mutual_count
             ORDER BY r.timestamp DESC
             """,
             me=current_user["id"]
@@ -178,33 +217,46 @@ async def list_incoming_friend_requests(
     except Exception as e:
         raise HTTPException(status_code=503, detail=f"Neo4j unavailable: {e}")
 
+    requester_ids = [r["requester_id"] for r in records]
+    user_meta_map = _get_postgres_user_meta(db, requester_ids)
+
+    incoming_requests = []
+    for r in records:
+        req_id = r["requester_id"]
+        req_meta = user_meta_map.get(req_id, {"name": None, "profile": None})
+
+        incoming_requests.append({
+            "requester_id": req_id,
+            "username": r["username"],
+            "name": req_meta["name"],
+            "profile": req_meta["profile"],
+            "timestamp": str(r["timestamp"]) if r["timestamp"] else None,
+            "mutual_friends_count": int(r["mutual_count"] or 0)
+        })
+
     return {
         "user_id": current_user["id"],
-        "incoming_requests": [
-            {
-                "requester_id": r["requester_id"],
-                "username": r["username"],
-                "name": r["name"],
-                "timestamp": str(r["timestamp"]) if r["timestamp"] else None
-            }
-            for r in records
-        ]
+        "incoming_requests": incoming_requests
     }
 
 
 @router.get("/me/friend-requests/outgoing", status_code=status.HTTP_200_OK)
 async def list_outgoing_friend_requests(
     current_user: user_dependency,
-    neo4j_db: neo4j_dependency
+    neo4j_db: neo4j_dependency,
+    db: db_dependency
 ):
     try:
+        # Matches outgoing pending targets along with tracking mutual counts
         records = await _neo4j(lambda: list(neo4j_db.run(
             """
             MATCH (me:User {id: $me})-[r:FRIEND_REQUESTED]->(target:User)
-            RETURN target.id AS target_id,
+            OPTIONAL MATCH (me)-[:FRIENDS_WITH]-(mutual:User)-[:FRIENDS_WITH]-(target)
+            WITH target, r, COUNT(DISTINCT mutual) AS mutual_count
+            RETURN target.id       AS target_id,
                    target.username AS username,
-                   target.name AS name,
-                   r.timestamp AS timestamp
+                   r.timestamp     AS timestamp,
+                   mutual_count
             ORDER BY r.timestamp DESC
             """,
             me=current_user["id"]
@@ -212,17 +264,26 @@ async def list_outgoing_friend_requests(
     except Exception as e:
         raise HTTPException(status_code=503, detail=f"Neo4j unavailable: {e}")
 
+    target_ids = [r["target_id"] for r in records]
+    user_meta_map = _get_postgres_user_meta(db, target_ids)
+
+    outgoing_requests = []
+    for r in records:
+        tgt_id = r["target_id"]
+        tgt_meta = user_meta_map.get(tgt_id, {"name": None, "profile": None})
+
+        outgoing_requests.append({
+            "target_id": tgt_id,
+            "username": r["username"],
+            "name": tgt_meta["name"],
+            "profile": tgt_meta["profile"],
+            "timestamp": str(r["timestamp"]) if r["timestamp"] else None,
+            "mutual_friends_count": int(r["mutual_count"] or 0)
+        })
+
     return {
         "user_id": current_user["id"],
-        "outgoing_requests": [
-            {
-                "target_id": r["target_id"],
-                "username": r["username"],
-                "name": r["name"],
-                "timestamp": str(r["timestamp"]) if r["timestamp"] else None
-            }
-            for r in records
-        ]
+        "outgoing_requests": outgoing_requests
     }
 
 
