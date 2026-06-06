@@ -1,2 +1,12 @@
 Initial Accuracy: 73.66%
 Final (Enhanced) Accuracy: 87.27%
+
+Original:
+
+Negative Reviews: 3539
+Positive Reviews: 8961
+
+Model Result:
+
+Negative Reviews: 3041
+Positive Reviews: 9459
