@@ -145,19 +145,19 @@ export default function HomePage() {
                 onToggleWatchlist={onToggleWatchlist}
               />
             )}
-            {trending.length > 0 && (
+            {friends.length > 0 && (
               <MovieRail
                 title="Trending among friends"
-                movies={trending}
+                movies={friends}
                 onSelect={onSelect}
                 isInWatchlist={isInWatchlist}
                 onToggleWatchlist={onToggleWatchlist}
               />
             )}
-            {friends.length > 0 && (
+            {trending.length > 0 && (
               <MovieRail
-                title="Based on your history"
-                movies={friends}
+                title="Trending"
+                movies={trending}
                 onSelect={onSelect}
                 isInWatchlist={isInWatchlist}
                 onToggleWatchlist={onToggleWatchlist}

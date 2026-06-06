@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { useOutletContext } from "react-router-dom";
 import { Eye, EyeOff, Save } from "lucide-react";
-import AvatarPickerGrid, { avatarUrlFromName } from "../components/Sentix/AvatarPickerGrid";
+import AvatarPickerGrid from "../components/Sentix/AvatarPickerGrid";
+import "./Profile.css";
 
 export default function ProfilePage() {
   const { userProfile } = useOutletContext();
@@ -28,7 +29,6 @@ export default function ProfilePage() {
   const [showCurrentPass, setShowCurrentPass] = useState(false);
   const [showNewPass, setShowNewPass] = useState(false);
   const [fieldErrors, setFieldErrors] = useState({});
-  const [pickerOpen, setPickerOpen] = useState(false);
 
   useEffect(() => {
     setFirstName(profile.firstName);
@@ -90,20 +90,19 @@ export default function ProfilePage() {
   };
 
   return (
-    <main className="mx-auto w-full max-w-6xl px-4 py-8 sm:px-6 lg:px-8">
-      <div className="mb-8">
-        <h1 className="text-3xl font-bold text-white">Profile settings</h1>
-        <p className="mt-2 text-sm text-slate-400">
-          Update how you appear on Sentix. Changes sync with the server when you save.
+    <main className="profile-page">
+      <div className="profile-page__header">
+        <h1>Profile settings</h1>
+        <p className="profile-page__subtitle">
+          Update how you appear on Sentix. Changes sync with the server when you
+          save.
         </p>
       </div>
 
       {(message || error) && (
         <div
-          className={`mb-6 rounded-lg border px-4 py-3 text-sm ${
-            error
-              ? "border-red-700 bg-red-900/30 text-red-200"
-              : "border-emerald-700 bg-emerald-900/30 text-emerald-200"
+          className={`profile-alert ${
+            error ? "profile-alert--error" : "profile-alert--success"
           }`}
           role="status"
         >
@@ -111,17 +110,18 @@ export default function ProfilePage() {
         </div>
       )}
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <section className="rounded-2xl border border-slate-800 bg-slate-900/50 p-6">
-          <h2 className="mb-2 text-xl font-semibold text-white">Avatar</h2>
-          <p className="mb-6 text-sm text-slate-400">
-            Choose from one of our 56 predefined avatars. Custom uploads are not supported.
+      <div className="profile-layout">
+        {/* ── Avatar card ── */}
+        <section className="profile-card">
+          <h2>Avatar</h2>
+          <p className="profile-card__hint">
+            Choose from one of our 56 predefined avatars. Custom uploads are not
+            supported.
           </p>
           <AvatarPickerGrid
             selected={selectedAvatar}
             onSelect={(filename) => {
               setSelectedAvatar(filename);
-              setPickerOpen(false);
               setMessage(null);
               setError(null);
             }}
@@ -129,17 +129,21 @@ export default function ProfilePage() {
           />
         </section>
 
-        <section className="rounded-2xl border border-slate-800 bg-slate-900/50 p-6">
-          <h2 className="mb-6 text-xl font-semibold text-white">Account</h2>
-          <form onSubmit={handleAccountSubmit} noValidate>
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div>
-                <label
-                  htmlFor="profile-first-name"
-                  className="mb-1 block text-sm font-medium text-slate-300"
-                >
-                  First name
-                </label>
+        {/* ── Account card ── */}
+        <section className="profile-card">
+          <h2>Account</h2>
+          <form
+            onSubmit={handleAccountSubmit}
+            noValidate
+            className="profile-form"
+          >
+            <div className="profile-field-row">
+              <div
+                className={`profile-field${
+                  fieldErrors.firstName ? " has-error" : ""
+                }`}
+              >
+                <label htmlFor="profile-first-name">First name</label>
                 <input
                   id="profile-first-name"
                   type="text"
@@ -150,26 +154,20 @@ export default function ProfilePage() {
                   }}
                   autoComplete="given-name"
                   disabled={loading || hydrating}
-                  className={`w-full rounded-lg border bg-slate-800 px-3 py-2 text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 ${
-                    fieldErrors.firstName
-                      ? "border-red-500 focus:ring-red-500"
-                      : "border-slate-700 focus:border-emerald-500 focus:ring-emerald-500"
-                  }`}
                 />
                 {fieldErrors.firstName && (
-                  <span className="mt-1 block text-xs text-red-400">
+                  <span className="profile-field-error">
                     {fieldErrors.firstName}
                   </span>
                 )}
               </div>
 
-              <div>
-                <label
-                  htmlFor="profile-last-name"
-                  className="mb-1 block text-sm font-medium text-slate-300"
-                >
-                  Last name
-                </label>
+              <div
+                className={`profile-field${
+                  fieldErrors.lastName ? " has-error" : ""
+                }`}
+              >
+                <label htmlFor="profile-last-name">Last name</label>
                 <input
                   id="profile-last-name"
                   type="text"
@@ -180,27 +178,21 @@ export default function ProfilePage() {
                   }}
                   autoComplete="family-name"
                   disabled={loading || hydrating}
-                  className={`w-full rounded-lg border bg-slate-800 px-3 py-2 text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 ${
-                    fieldErrors.lastName
-                      ? "border-red-500 focus:ring-red-500"
-                      : "border-slate-700 focus:border-emerald-500 focus:ring-emerald-500"
-                  }`}
                 />
                 {fieldErrors.lastName && (
-                  <span className="mt-1 block text-xs text-red-400">
+                  <span className="profile-field-error">
                     {fieldErrors.lastName}
                   </span>
                 )}
               </div>
             </div>
 
-            <div className="mt-4">
-              <label
-                htmlFor="profile-username"
-                className="mb-1 block text-sm font-medium text-slate-300"
-              >
-                Username
-              </label>
+            <div
+              className={`profile-field${
+                fieldErrors.username ? " has-error" : ""
+              }`}
+            >
+              <label htmlFor="profile-username">Username</label>
               <input
                 id="profile-username"
                 type="text"
@@ -211,26 +203,20 @@ export default function ProfilePage() {
                 }}
                 autoComplete="username"
                 disabled={loading || hydrating}
-                className={`w-full rounded-lg border bg-slate-800 px-3 py-2 text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 ${
-                  fieldErrors.username
-                    ? "border-red-500 focus:ring-red-500"
-                    : "border-slate-700 focus:border-emerald-500 focus:ring-emerald-500"
-                }`}
               />
               {fieldErrors.username && (
-                <span className="mt-1 block text-xs text-red-400">
+                <span className="profile-field-error">
                   {fieldErrors.username}
                 </span>
               )}
             </div>
 
-            <div className="mt-4">
-              <label
-                htmlFor="profile-email"
-                className="mb-1 block text-sm font-medium text-slate-300"
-              >
-                Email
-              </label>
+            <div
+              className={`profile-field${
+                fieldErrors.email ? " has-error" : ""
+              }`}
+            >
+              <label htmlFor="profile-email">Email</label>
               <input
                 id="profile-email"
                 type="email"
@@ -241,14 +227,9 @@ export default function ProfilePage() {
                 }}
                 autoComplete="email"
                 disabled={loading || hydrating}
-                className={`w-full rounded-lg border bg-slate-800 px-3 py-2 text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 ${
-                  fieldErrors.email
-                    ? "border-red-500 focus:ring-red-500"
-                    : "border-slate-700 focus:border-emerald-500 focus:ring-emerald-500"
-                }`}
               />
               {fieldErrors.email && (
-                <span className="mt-1 block text-xs text-red-400">
+                <span className="profile-field-error">
                   {fieldErrors.email}
                 </span>
               )}
@@ -257,7 +238,7 @@ export default function ProfilePage() {
             <button
               type="submit"
               disabled={loading || hydrating}
-              className="mt-6 inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-50"
+              className="profile-submit"
             >
               <Save size={16} />
               {loading ? "Saving…" : "Save account"}
@@ -265,95 +246,105 @@ export default function ProfilePage() {
           </form>
         </section>
 
-        <section className="rounded-2xl border border-slate-800 bg-slate-900/50 p-6 lg:col-span-2">
-          <h2 className="mb-6 text-xl font-semibold text-white">Password</h2>
-          <form onSubmit={handlePasswordSubmit} noValidate>
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-              <div>
-                <label
-                  htmlFor="profile-current-password"
-                  className="mb-1 block text-sm font-medium text-slate-300"
-                >
+        {/* ── Password card ── */}
+        <section className="profile-card profile-card--full">
+          <h2>Password</h2>
+          <form
+            onSubmit={handlePasswordSubmit}
+            noValidate
+            className="profile-form"
+          >
+            <div className="profile-field-row profile-field-row--3">
+              <div
+                className={`profile-field${
+                  fieldErrors.currentPassword ? " has-error" : ""
+                }`}
+              >
+                <label htmlFor="profile-current-password">
                   Current password
                 </label>
-                <div className="relative">
+                <div className="profile-password-wrap">
                   <input
                     id="profile-current-password"
                     type={showCurrentPass ? "text" : "password"}
                     value={currentPassword}
                     onChange={(e) => {
                       setCurrentPassword(e.target.value);
-                      setFieldErrors((prev) => ({ ...prev, currentPassword: "" }));
+                      setFieldErrors((prev) => ({
+                        ...prev,
+                        currentPassword: "",
+                      }));
                     }}
                     autoComplete="current-password"
                     disabled={loading}
-                    className={`w-full rounded-lg border bg-slate-800 px-3 py-2 pr-10 text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 ${
-                      fieldErrors.currentPassword
-                        ? "border-red-500 focus:ring-red-500"
-                        : "border-slate-700 focus:border-emerald-500 focus:ring-emerald-500"
-                    }`}
                   />
                   <button
                     type="button"
                     onClick={() => setShowCurrentPass((v) => !v)}
-                    className="absolute inset-y-0 right-0 flex items-center px-3 text-slate-400 hover:text-white"
+                    className="profile-password-toggle"
                     aria-label="Toggle current password visibility"
                   >
-                    {showCurrentPass ? <EyeOff size={17} /> : <Eye size={17} />}
+                    {showCurrentPass ? (
+                      <EyeOff size={17} />
+                    ) : (
+                      <Eye size={17} />
+                    )}
                   </button>
                 </div>
                 {fieldErrors.currentPassword && (
-                  <span className="mt-1 block text-xs text-red-400">
+                  <span className="profile-field-error">
                     {fieldErrors.currentPassword}
                   </span>
                 )}
               </div>
 
-              <div>
-                <label
-                  htmlFor="profile-new-password"
-                  className="mb-1 block text-sm font-medium text-slate-300"
-                >
-                  New password
-                </label>
-                <div className="relative">
+              <div
+                className={`profile-field${
+                  fieldErrors.newPassword ? " has-error" : ""
+                }`}
+              >
+                <label htmlFor="profile-new-password">New password</label>
+                <div className="profile-password-wrap">
                   <input
                     id="profile-new-password"
                     type={showNewPass ? "text" : "password"}
                     value={newPassword}
                     onChange={(e) => {
                       setNewPassword(e.target.value);
-                      setFieldErrors((prev) => ({ ...prev, newPassword: "" }));
+                      setFieldErrors((prev) => ({
+                        ...prev,
+                        newPassword: "",
+                      }));
                     }}
                     autoComplete="new-password"
                     disabled={loading}
-                    className={`w-full rounded-lg border bg-slate-800 px-3 py-2 pr-10 text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 ${
-                      fieldErrors.newPassword
-                        ? "border-red-500 focus:ring-red-500"
-                        : "border-slate-700 focus:border-emerald-500 focus:ring-emerald-500"
-                    }`}
                   />
                   <button
                     type="button"
                     onClick={() => setShowNewPass((v) => !v)}
-                    className="absolute inset-y-0 right-0 flex items-center px-3 text-slate-400 hover:text-white"
+                    className="profile-password-toggle"
                     aria-label="Toggle new password visibility"
                   >
-                    {showNewPass ? <EyeOff size={17} /> : <Eye size={17} />}
+                    {showNewPass ? (
+                      <EyeOff size={17} />
+                    ) : (
+                      <Eye size={17} />
+                    )}
                   </button>
                 </div>
                 {fieldErrors.newPassword && (
-                  <span className="mt-1 block text-xs text-red-400">
+                  <span className="profile-field-error">
                     {fieldErrors.newPassword}
                   </span>
                 )}
               </div>
 
-              <div>
-                <label
-                  htmlFor="profile-confirm-password"
-                  className="mb-1 block text-sm font-medium text-slate-300"
-                >
+              <div
+                className={`profile-field${
+                  fieldErrors.confirmPassword ? " has-error" : ""
+                }`}
+              >
+                <label htmlFor="profile-confirm-password">
                   Confirm new password
                 </label>
                 <input
@@ -362,18 +353,16 @@ export default function ProfilePage() {
                   value={confirmPassword}
                   onChange={(e) => {
                     setConfirmPassword(e.target.value);
-                    setFieldErrors((prev) => ({ ...prev, confirmPassword: "" }));
+                    setFieldErrors((prev) => ({
+                      ...prev,
+                      confirmPassword: "",
+                    }));
                   }}
                   autoComplete="new-password"
                   disabled={loading}
-                  className={`w-full rounded-lg border bg-slate-800 px-3 py-2 text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 ${
-                    fieldErrors.confirmPassword
-                      ? "border-red-500 focus:ring-red-500"
-                      : "border-slate-700 focus:border-emerald-500 focus:ring-emerald-500"
-                  }`}
                 />
                 {fieldErrors.confirmPassword && (
-                  <span className="mt-1 block text-xs text-red-400">
+                  <span className="profile-field-error">
                     {fieldErrors.confirmPassword}
                   </span>
                 )}
@@ -383,7 +372,7 @@ export default function ProfilePage() {
             <button
               type="submit"
               disabled={loading}
-              className="mt-6 inline-flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-800 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50"
+              className="profile-submit profile-submit--secondary"
             >
               Update password
             </button>
