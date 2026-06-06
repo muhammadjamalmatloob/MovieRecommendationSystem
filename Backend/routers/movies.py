@@ -3,6 +3,7 @@ from typing import Annotated, List
 from sqlalchemy.orm import Session
 from neo4j import Session as Neo4jSession
 import asyncio
+import re
 
 from routers.auth import get_current_user
 from database.neo4j_database import get_neo4j_session
@@ -122,3 +123,49 @@ async def rate_movie(
         "avg_rating": movie.avg_rating,
         "ratings_count": movie.ratings_count
     }
+
+async def _neo4j(fn, timeout: float = 3.0):
+    loop = asyncio.get_event_loop()
+    return await asyncio.wait_for(loop.run_in_executor(None, fn), timeout=timeout)
+
+@router.get("/search", response_model=List[dict], status_code=status.HTTP_200_OK)
+async def search_movies(
+    query: str,
+    neo4j_db: neo4j_dependency
+):
+    """
+    Search movies based on partial string matching against titles, 
+    genres, or metadata keywords stored within Neo4j.
+    """
+    if not query.strip():
+        return []
+
+    # Case-insensitive regex matching across movie attributes and related graph tags
+    cypher = """
+    MATCH (m:Movie)
+    OPTIONAL MATCH (m)-[:HAS_GENRE]->(g:Genre)
+    OPTIONAL MATCH (m)-[:HAS_KEYWORD]->(k:Keyword)
+    WHERE m.title =~ $regex 
+       OR g.name =~ $regex 
+       OR k.name =~ $regex
+    RETURN DISTINCT m.id AS movie_id
+    LIMIT 40
+    """
+    
+    # Prepping case-insensitive SQL-like wildcards into a safe regular expression format
+    regex_pattern = f"(?i).*{re.escape(query.strip())}.*"
+    
+    try:
+        records = await _neo4j(lambda: list(neo4j_db.run(cypher, regex=regex_pattern)))
+    except Exception as e:
+        raise HTTPException(status_code=503, detail=f"Neo4j search failed: {e}")
+
+    # Map out target raw structures for your hydration module
+    raw_movie_results = [{"movie_id": r["movie_id"]} for r in records if r["movie_id"] is not None]
+    
+    if not raw_movie_results:
+        return []
+
+    # Using the exact hydration service function from services/recommendation.py
+    hydrated_movies = hydrate_movies(raw_movie_results)
+    return hydrated_movies
