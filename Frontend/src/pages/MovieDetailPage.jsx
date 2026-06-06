@@ -294,6 +294,7 @@ export default function MovieDetailPage() {
               onSelect={(id) => { window.scrollTo({ top: 0, behavior: "smooth" }); onSelect?.(id); }}
               isInWatchlist={isInWatchlist}
               onToggleWatchlist={onToggleWatchlist}
+              infiniteLoop={false}
             />
           )}
         </div>

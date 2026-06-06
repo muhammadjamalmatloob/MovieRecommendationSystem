@@ -29,20 +29,27 @@ export function useWatchlist() {
     setError(null);
     try {
       const data = await getWatchlist();
-      const fetchedIds = (data || []).map((m) => m.id);
+      const fetchedIds = [...new Set((data || []).map((m) => m.id))];
       setIds(fetchedIds);
 
-      const mapped = (data || []).map((m) => ({
-        id: m.id,
-        title: m.title || "Untitled",
-        year: m.release_date ? new Date(m.release_date).getFullYear() : 2024,
-        duration: m.runtime_minutes ? `${Math.floor(m.runtime_minutes / 60)}h ${m.runtime_minutes % 60}m` : "—",
-        genres: [],
-        poster: m.poster_url || "linear-gradient(135deg, #667eea 0%, #764ba2 100%)",
-        stars: m.avg_rating ? Math.round(m.avg_rating * 5 * 10) / 10 : 0,
-        summary: m.overview || "",
-        reviewSummary: "",
-      }));
+      const seen = new Set();
+      const mapped = (data || [])
+        .filter((m) => {
+          if (seen.has(m.id)) return false;
+          seen.add(m.id);
+          return true;
+        })
+        .map((m) => ({
+          id: m.id,
+          title: m.title || "Untitled",
+          year: m.release_date ? new Date(m.release_date).getFullYear() : 2024,
+          duration: m.runtime_minutes ? `${Math.floor(m.runtime_minutes / 60)}h ${m.runtime_minutes % 60}m` : "—",
+          genres: [],
+          poster: m.poster_url || "linear-gradient(135deg, #667eea 0%, #764ba2 100%)",
+          stars: m.avg_rating ? Math.round(m.avg_rating * 5 * 10) / 10 : 0,
+          summary: m.overview || "",
+          reviewSummary: "",
+        }));
       setMovies(mapped.length > 0 ? mapped : fallbackMovies.filter((fm) => fetchedIds.includes(fm.id)));
     } catch (err) {
       setError(err.message);

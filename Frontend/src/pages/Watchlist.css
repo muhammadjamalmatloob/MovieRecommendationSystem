@@ -4,6 +4,121 @@
   max-width: 42ch;
 }
 
+/* ── Toolbar (search + sort) ── */
+.watchlist-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+  margin-bottom: 8px;
+  flex-wrap: wrap;
+}
+
+/* ── Search bar ── */
+.watchlist-search-bar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 200px;
+  max-width: 480px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(155, 93, 229, 0.25);
+  border-radius: var(--radius-md, 12px);
+  padding: 0 16px;
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+
+.watchlist-search-bar:focus-within {
+  border-color: rgba(199, 125, 255, 0.6);
+  box-shadow: 0 0 0 3px rgba(155, 93, 229, 0.12);
+}
+
+.watchlist-search-icon {
+  flex-shrink: 0;
+  color: var(--text-muted, #888);
+  margin-right: 10px;
+}
+
+.watchlist-search-bar input {
+  flex: 1;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: #fff;
+  font-size: 0.95rem;
+  padding: 12px 0;
+  font-family: inherit;
+}
+
+.watchlist-search-bar input::placeholder {
+  color: var(--text-muted, #777);
+}
+
+.watchlist-search-clear {
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-muted, #aaa);
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+
+.watchlist-search-clear:hover {
+  background: rgba(155, 93, 229, 0.3);
+  color: #fff;
+}
+
+/* ── Sort toggle ── */
+.watchlist-sort-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 16px;
+  border: 1px solid rgba(155, 93, 229, 0.3);
+  border-radius: var(--radius-md, 12px);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-secondary, #ccc);
+  font-size: 0.85rem;
+  font-family: inherit;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 0.2s, background 0.2s, color 0.2s;
+}
+
+.watchlist-sort-toggle:hover {
+  border-color: rgba(199, 125, 255, 0.6);
+  background: rgba(155, 93, 229, 0.15);
+  color: #fff;
+}
+
+.watchlist-sort-toggle:active {
+  transform: scale(0.97);
+}
+
+/* ── No results state ── */
+.watchlist-no-results {
+  margin-top: 24px;
+  padding: 28px 24px;
+  border-radius: var(--radius-md, 12px);
+  border: 1px dashed rgba(155, 93, 229, 0.3);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-secondary, #bbb);
+  text-align: center;
+  line-height: 1.6;
+}
+
+.watchlist-no-results strong {
+  color: var(--accent-soft, #c77dff);
+}
+
 .watchlist-page__section {
   margin-top: 8px;
 }
