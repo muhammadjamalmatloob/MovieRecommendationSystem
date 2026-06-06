@@ -125,7 +125,7 @@ export function useUserProfile() {
           username,
           email,
           first_name: firstName,
-          last_name: lastName,
+          second_name: lastName,
         };
         if (avatarName) {
           payload.profile = avatarName;
