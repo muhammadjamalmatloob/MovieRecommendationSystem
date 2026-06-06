@@ -33,6 +33,7 @@ class UserResponse(BaseModel):
 class UserUpdateRequest(BaseModel):
     first_name: Optional[str] = None
     second_name: Optional[str] = None
+    username: Optional[str] = None
     email: Optional[str] = None
     profile: Optional[str] = None
 

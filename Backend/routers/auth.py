@@ -160,6 +160,22 @@ async def update_user_profile(
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Second name cannot be empty or exceed 50 characters.")
         user.second_name = second_name_stripped
 
+    if update_request.username is not None:
+        username_stripped = update_request.username.strip()
+        if not username_stripped or len(username_stripped) > 30:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST, 
+                detail="Username cannot be empty or exceed 30 characters."
+            )
+    if username_stripped != user.username:
+        username_exists = db.query(Users).filter(Users.username == username_stripped).first()        
+        if username_exists:
+            raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST, 
+                    detail="Username is already taken by another user."
+                )
+        user.username = username_stripped
+            
     if update_request.email is not None:
         email_stripped = update_request.email.strip()
         email_regex = r"^[^\s@]+@[^\s@]+\.[^\s@]+$"
