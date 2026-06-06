@@ -6,6 +6,7 @@ from datetime import datetime
 
 from routers.auth import get_current_user
 from database.neo4j_database import get_neo4j_session
+from services.recommendation import hydrate_users, get_friend_recommendations
 
 
 router = APIRouter(
@@ -255,3 +256,17 @@ async def unfriend(
         "message": "Unfriended successfully.",
         "friend_id": friend_user_id
     }
+
+@router.get("/suggestions", response_model=List[dict], status_code=status.HTTP_200_OK)
+async def get_people_you_may_know(
+    current_user: user_dependency,
+    neo4j_db: neo4j_dependency,
+    limit: int = 20
+):
+    
+    raw_suggestions = await get_friend_recommendations(
+        user_id=current_user["id"], 
+        neo4j_db=neo4j_db, 
+        limit=limit
+    )
+    return await hydrate_users(raw_suggestions)
