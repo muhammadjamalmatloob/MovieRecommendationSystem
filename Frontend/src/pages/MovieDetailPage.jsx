@@ -55,7 +55,7 @@ export default function MovieDetailPage() {
           id: r.review_id,
           user_id: r.user_id,
           name: r.username || `User #${r.user_id}`,
-          avatar: r.user_avatar || FALLBACK_AVATAR(r.user_id),
+          avatar: r.user_avatar && r.user_avatar.includes(".svg") ? `/avatars/${r.user_avatar}` : (r.user_avatar || FALLBACK_AVATAR(r.user_id)),
           rating: r.sentiment_result === 1 ? 5 : 1,
           tone: r.sentiment_result === 1 ? "positive" : "negative",
           date: new Date().toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }),
@@ -67,7 +67,7 @@ export default function MovieDetailPage() {
         })));
         setBecauseMovies(becauseData);
       })
-      .catch(() => {})
+      .catch(() => { })
       .finally(() => setLoadingReviews(false));
   }, [movieId]);
 
@@ -162,7 +162,7 @@ export default function MovieDetailPage() {
         return { ...review, likes: nl, dislikes: nd };
       })
     );
-    likeReview(reviewId).catch(() => {});
+    likeReview(reviewId).catch(() => { });
   };
 
   const submitReview = useCallback(async () => {
@@ -389,7 +389,9 @@ export default function MovieDetailPage() {
                       <Stars value={review.rating} size={14} />
                     </div>
                   </div>
-                  <p className="review-comment-text">{review.text}</p>
+                  <p className="review-comment-text" style={{ whiteSpace: "pre-wrap" }}>
+                    {(review.text || "").replace(/<br\s*\/?>/gi, "\n")}
+                  </p>
                   <div className="review-actions">
                     <button
                       type="button"

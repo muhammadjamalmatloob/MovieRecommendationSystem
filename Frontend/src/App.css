@@ -87,6 +87,7 @@ button {
 
 .brand,
 .main-nav button,
+.main-nav a,
 .icon-button,
 .segmented button,
 .rail-controls button,
@@ -95,6 +96,7 @@ button {
 .review-filters button {
   border: 0;
   cursor: pointer;
+  text-decoration: none;
 }
 
 .brand {
@@ -131,6 +133,7 @@ button {
 }
 
 .main-nav button,
+.main-nav a,
 .segmented button,
 .friend-tabs button,
 .review-filters button {
@@ -140,13 +143,15 @@ button {
   transition: background var(--dur-fast), color var(--dur-fast), box-shadow var(--dur-fast);
 }
 
-.main-nav button {
+.main-nav button,
+.main-nav a {
   padding: 9px 18px;
   font-size: 0.9rem;
   font-weight: 700;
 }
 
 .main-nav button.active,
+.main-nav a.active,
 .segmented button.active,
 .friend-tabs button.active,
 .review-filters button.active {
@@ -852,14 +857,18 @@ button {
 }
 
 .detail-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 390px;
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
   gap: 24px;
   margin-top: 30px;
 }
 
 .summary-column {
-  display: grid;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
   gap: 18px;
 }
 
@@ -939,6 +948,22 @@ button {
 .review-list {
   display: grid;
   gap: 14px;
+  max-height: 800px;
+  overflow-y: auto;
+  padding-right: 8px;
+}
+
+.review-list::-webkit-scrollbar {
+  width: 6px;
+}
+
+.review-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.review-list::-webkit-scrollbar-thumb {
+  background: rgba(155, 93, 229, 0.3);
+  border-radius: 4px;
 }
 
 .review-card {
@@ -1038,7 +1063,12 @@ button {
 
   .detail-content,
   .detail-grid {
-    grid-template-columns: 1fr;
+    flex-direction: column;
+  }
+  
+  .recommend-sidebar-panel {
+    width: 100%;
+    flex: auto;
   }
 
   .detail-poster {
@@ -1344,6 +1374,11 @@ button {
 .recommend-sidebar-panel {
   align-self: start;
   padding: 24px;
+  max-height: 650px;
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 390px;
+  width: 390px;
 }
 
 .sidebar-search-container {
@@ -1379,6 +1414,20 @@ button {
   display: flex;
   flex-direction: column;
   gap: 14px;
+  overflow-y: auto;
+  flex: 1;
+  padding-right: 6px;
+}
+
+.sidebar-friends-list::-webkit-scrollbar {
+  width: 5px;
+}
+.sidebar-friends-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+.sidebar-friends-list::-webkit-scrollbar-thumb {
+  background: rgba(155, 93, 229, 0.3);
+  border-radius: 4px;
 }
 
 .sidebar-friend-row {

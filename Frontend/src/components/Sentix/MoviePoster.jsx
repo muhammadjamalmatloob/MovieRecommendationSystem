@@ -14,6 +14,11 @@ export default function MoviePoster({
     onToggleWatchlist?.(movie.id);
   };
 
+  // Ensure raw URLs are wrapped in url() for CSS background, while leaving linear-gradients alone.
+  const bgStyle = movie.poster && (movie.poster.startsWith("http") || movie.poster.startsWith("/"))
+    ? `url(${movie.poster})`
+    : movie.poster;
+
   return (
     <div className={`movie-poster-wrap ${compact ? "movie-poster-wrap--compact" : ""}`}>
       <button
@@ -21,10 +26,9 @@ export default function MoviePoster({
         className={`movie-poster ${compact ? "movie-poster--compact" : ""}`}
         onClick={() => onSelect(movie.id)}
       >
-        <span className="poster-art" style={{ background: movie.poster }} />
+        <span className="poster-art" style={{ background: bgStyle, backgroundSize: "cover", backgroundPosition: "center" }} />
         <span className="poster-shade" />
         <span className="poster-content">
-          <span className="movie-chip">{movie.genres[0]}</span>
           <strong>{movie.title}</strong>
           <span>{movie.year}</span>
           <Stars value={movie.stars} size={12} />
