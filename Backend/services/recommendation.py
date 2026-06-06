@@ -119,13 +119,14 @@ WITH friend_count, friend_recs,
          friend_id: null, 
          score: trend_weight
      }) AS trending_recs
-     
-// 4. Evaluate Strategy based on friend thresholds
-WITH CASE 
-  WHEN friend_count == 0 THEN trending_recs
-  WHEN friend_count < 5 THEN friend_recs[0..5] + trending_recs[0..($limit - SIZE(friend_recs[0..5]))]
-  ELSE friend_recs
-END AS final_pool
+
+// 4. Evaluate Strategy based on friend thresholds (Structural logic block applied)
+WITH friend_count, friend_recs, trending_recs,
+     CASE 
+       WHEN friend_count = 0 THEN trending_recs
+       WHEN friend_count < 5 THEN friend_recs[0..5] + trending_recs[0..($limit - SIZE(friend_recs[0..5]))]
+       ELSE friend_recs
+     END AS final_pool
 
 // 5. Unwind, deduplicate, and sort outputs cleanly
 UNWIND final_pool AS rec
@@ -150,8 +151,8 @@ MATCH (m_watched_node)-[:HAS_GENRE|HAS_KEYWORD|ACTED_IN|DIRECTED]-(feature)
 WHERE id(m_watched_node) IN watched_node_ids
 WITH u, watched_node_ids, COUNT(DISTINCT feature) AS input_feature_count, COLLECT(DISTINCT id(feature)) AS input_features
 
-// 3. Traverse through features to discover candidate target movies 
-MATCH (feature)-(m2:Movie)
+// 3. Traverse through features to discover candidate target movies (Structural relationship fixed)
+MATCH (feature)--(m2:Movie)
 WHERE NOT id(m2) IN watched_node_ids  // Eliminate already watched movies
 
 // 4. Calculate total features for comparison pools
