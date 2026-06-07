@@ -1388,6 +1388,20 @@ button {
   flex-direction: column;
 }
 
+/* Phase 6.1: Comment avatar sizing (Bug 6c)
+   The legacy `.review-author img` rule (line 715) was 48x48 but the new
+   JSX uses `.review-author-header .author-details img` which had no size
+   rule, so the avatar was being rendered at the global img default
+   (effectively 100% of container). Cap it at 40x40. */
+.review-author-header .author-details img {
+  width: 40px;
+  height: 40px;
+  border-radius: 999px;
+  object-fit: cover;
+  border: 2px solid rgba(199, 125, 255, 0.24);
+  flex-shrink: 0;
+}
+
 /* Fix 7: Recommend to Friend Sidebar Layout Styles */
 .recommend-sidebar-panel {
   align-self: start;
@@ -1812,6 +1826,15 @@ button {
 .action-accept-btn:hover {
   transform: translateY(-1px);
   box-shadow: 0 6px 20px rgba(155, 93, 229, 0.35);
+}
+
+/* Phase 6.2: Compact variant of the green Add button for the
+   sidebar suggestions list and the Find People results. Slightly
+   tighter padding + smaller font so a row of cards stays compact. */
+.suggestion-card .action-accept-btn,
+.suggestions-list .action-accept-btn {
+  padding: 6px 14px;
+  font-size: 0.82rem;
 }
 
 .action-ignore-btn {

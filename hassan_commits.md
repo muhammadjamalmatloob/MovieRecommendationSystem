@@ -4,13 +4,66 @@
 **Team Lead**: Muhammad Jamal Matloob  
 **Contributor**: Hassan Raza  
 **Date Range**: May 30 — June 7, 2026  
-**Latest Session**: Phase 5 — Frontend Auth, Routing & Profile: RootRedirect, Logout & Route Restructure
+**Latest Session**: Phase 6 — Frontend CSS Polish: Comment Avatar Sizing & Compact Add Button
 
 ---
 
 ## Detailed Commits
 
 # Bug Removal Plan
+
+## Phase 6 — Frontend CSS Polish: Comment Avatar Sizing & Compact Add Button
+
+**Commit Name**: `style:phase6_css_polish_avatar_sizing_compact_add_button`
+
+**Status**: ✅ Complete (1 file modified)
+
+**Date**: 2026-06-07
+
+**Duration**: ~15 minutes
+
+---
+
+### Summary
+
+Two targeted CSS-only fixes that polish UI defects left over from previous phases. No JavaScript or backend changes.
+
+1. **Comment avatar sizing (Bug 6c)**: The legacy `.review-author img` rule (line 715 of `App.css`) defined a 48×48 avatar, but the MovieDetailPage JSX (refactored in Phase 4) uses a different selector chain: `.review-author-header .author-details img`. This new selector-path had **no** explicit width/height rule. Browsers defaulted the `<img>` to its intrinsic size (the SVG's viewport), which for the `AvatarN.svg` files is typically much larger than 48px. This caused comment avatars in the all-comments section to appear "too big" — the core complaint in Bug 6c. Fixed by adding an explicit 40×40 rule for the new selector path, using the same circular crop and purple border as the legacy rule.
+
+2. **Compact Add button variant (Bug 4 polish)**: The Friends page sidebar's "People you may know" suggestion cards and the new "Find people" tab both use green `action-accept-btn` buttons, but the sidebar cards are small (compact layout) while the default `.action-accept-btn` has `padding: 8px 16px`. The buttons visually overflowed the card. Added a compact override: `.suggestion-card .action-accept-btn, .suggestions-list .action-accept-btn { padding: 6px 14px; font-size: 0.82rem; }`, which fits the smaller card size without changing the per-card padding elsewhere.
+
+**Architectural Significance**: Zero-JS bug fixes. Both issues were pure CSS selector-mismatch defects — the HTML existed (avatars were rendered, buttons were green) but the CSS hadn't been extended to cover the new selector paths introduced by Phase 4's page refactors. The fixes follow existing design tokens (border-radius, border color, gradient) and add no new variables.
+
+---
+
+### Files Modified (1)
+
+#### `Frontend/src/App.css`
+
+| Sub-step | Rule Added | Location | Value |
+|----------|-----------|----------|-------|
+| **6.1** | `.review-author-header .author-details img` | After `author-details div` (line ~1391) | `width: 40px; height: 40px; border-radius: 999px; object-fit: cover; border: 2px solid rgba(199, 125, 255, 0.24); flex-shrink: 0;` |
+| **6.2** | `.suggestion-card .action-accept-btn, .suggestions-list .action-accept-btn` | After `.action-accept-btn:hover` (line ~1829) | `padding: 6px 14px; font-size: 0.82rem;` |
+
+---
+
+### Bugs Fixed
+
+| # | Bug | Root Cause | Fix | Impact |
+|---|-----|-----------|-----|--------|
+| 6c | Comment avatar too large in all-comments section | New selector path `.review-author-header .author-details img` had no width/height rule; browser defaulted to SVG's intrinsic size | Added 40×40 rule matching the design system | Comment avatars are now consistently sized across the page |
+| — | Add button overflows suggestion card (Bug 4 polish) | `.action-accept-btn` padding (8px 16px) was designed for form-level buttons, not sidebar cards | Added compact variant for `.suggestion-card` / `.suggestions-list` context | Buttons fit the card without overflow |
+
+### Verification Results (Live ✅)
+
+| Check | Result |
+|-------|--------|
+| **`vite build` (production)** | 1615 modules transformed, 0 errors, 51.91 kB CSS (+0.25 kB) |
+| **Rule 6.1 in minified CSS** | `.review-author-header .author-details img{object-fit:cover;border:2px solid #c77dff3d;border-radius:999px;flex-shrink:0;width:40px;height:40px}` |
+| **Rule 6.2 in minified CSS** | `.suggestion-card .action-accept-btn,.suggestions-list .action-accept-btn{padding:6px 14px;font-size:.82rem}` |
+| **`eslint` — new errors introduced** | 0 (CSS-only changes) |
+
+---
 
 ## Phase 5 — Frontend Auth, Routing & Profile: RootRedirect, Logout & Route Restructure
 
