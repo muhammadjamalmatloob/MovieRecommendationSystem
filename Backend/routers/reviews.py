@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from datetime import datetime, timezone
 import asyncio
 
-from routers.auth import get_current_user
+from routers.auth import get_current_user, get_current_user_optional
 from database.mongodb_database import get_mongo_reviews
 from database.neo4j_database import get_neo4j_session
 from database.pgsql_database import SessionLocal
@@ -213,8 +213,24 @@ async def like_movie_review(
         existing = None
 
     if existing and existing["cnt"] > 0:
-        return {"message": "You have already liked this review resource."}
+        # User already liked, so UNLIKE
+        try:
+            await _neo4j(lambda: neo4j_db.run(
+                "MATCH (u:User {id: $user_id})-[l:LIKED]->(r:Review {review_id: $review_id}) "
+                "DELETE l",
+                user_id=user["id"],
+                review_id=review_id
+            ).consume())
+        except Exception:
+            pass
 
+        mongo_coll.update_one(
+            {"review_id": review_id},
+            {"$inc": {"likes_count": -1}}
+        )
+        return {"message": "Review unliked successfully", "action": "unliked"}
+
+    # User has not liked, so LIKE
     try:
         await _neo4j(lambda: neo4j_db.run(
             "MATCH (u:User {id: $user_id}), (r:Review {review_id: $review_id}) "
@@ -230,14 +246,16 @@ async def like_movie_review(
         {"$inc": {"likes_count": 1}}
     )
 
-    return {"message": "Review liked successfully"}
+    return {"message": "Review liked successfully", "action": "liked"}
 
 
 @router.get("/movie/{movie_id}", status_code=status.HTTP_200_OK)
 async def get_movie_reviews(
     movie_id: int,
     mongo_coll: mongo_dependency,
-    filter_type: Optional[str] = "all"
+    neo4j_db: neo4j_dependency,
+    filter_type: Optional[str] = "all",
+    current_user: Annotated[Optional[dict], Depends(get_current_user_optional)] = None
 ):
     if filter_type not in ("all", "positive", "negative"):
         raise HTTPException(status_code=400, detail="Invalid filter_type. Must be 'all', 'positive', or 'negative'.")
@@ -266,16 +284,32 @@ async def get_movie_reviews(
 
     user_map = {u.id: {"username": u.username, "user_avatar": u.profile or "Avatar1.svg"} for u in user_rows}
 
+    liked_review_ids = set()
+    if current_user:
+        review_ids = [doc.get("review_id") for doc in docs if doc.get("review_id")]
+        try:
+            liked_records = await _neo4j(lambda: list(neo4j_db.run(
+                "MATCH (u:User {id: $user_id})-[l:LIKED]->(r:Review) "
+                "WHERE r.review_id IN $review_ids "
+                "RETURN r.review_id AS review_id",
+                user_id=current_user["id"],
+                review_ids=review_ids
+            )))
+            liked_review_ids = {rec["review_id"] for rec in liked_records}
+        except Exception:
+            pass
+
     reviews = []
     for doc in docs:
         uid = doc.get("user_id", 0)
+        review_id = doc.get("review_id")
         user_info = user_map.get(uid, {"username": "unknown", "user_avatar": "Avatar1.svg"})
         sent_val = doc.get("sentiment_result", 0)
         raw_created = doc.get("created_at")
         created_iso = raw_created.isoformat() if raw_created else None
 
         reviews.append({
-            "review_id": doc.get("review_id"),
+            "review_id": review_id,
             "user_id": uid,
             "username": user_info["username"],
             "user_avatar": user_info["user_avatar"],
@@ -283,7 +317,8 @@ async def get_movie_reviews(
             "sentiment_result": sent_val,
             "likes_count": doc.get("likes_count", 0),
             "sentiment_label": "Positive" if sent_val == 1 else "Negative",
-            "created_at": created_iso
+            "created_at": created_iso,
+            "user_has_liked": review_id in liked_review_ids
         })
 
     return {"movie_id": movie_id, "filter_applied": filter_type, "reviews": reviews}

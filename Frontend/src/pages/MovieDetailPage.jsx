@@ -85,6 +85,7 @@ export default function MovieDetailPage() {
           likes_count: r.likes_count || 0,
           likes: r.likes_count || 0,
           created_at: r.created_at || null,
+          user_has_liked: r.user_has_liked || false,
         })));
         setBecauseMovies(becauseData);
       })
@@ -164,14 +165,36 @@ export default function MovieDetailPage() {
     [recommendedIds, movieId]
   );
 
-  const handleVote = (reviewId) => {
+  const handleVote = async (reviewId) => {
+    // Optimistic UI toggle
     setReviewsList((prev) =>
       prev.map((review) => {
         if (review.review_id !== reviewId) return review;
-        return { ...review, likes: (review.likes ?? 0) + 1 };
+        const isLiked = review.user_has_liked;
+        return { 
+          ...review, 
+          likes: isLiked ? Math.max(0, (review.likes ?? 0) - 1) : (review.likes ?? 0) + 1,
+          user_has_liked: !isLiked
+        };
       })
     );
-    likeReview(reviewId).catch(() => { });
+
+    try {
+      await likeReview(reviewId);
+    } catch (err) {
+      // Revert if API fails
+      setReviewsList((prev) =>
+        prev.map((review) => {
+          if (review.review_id !== reviewId) return review;
+          const wasLiked = !review.user_has_liked; // it was flipped above
+          return {
+            ...review,
+            likes: wasLiked ? (review.likes ?? 0) + 1 : Math.max(0, (review.likes ?? 0) - 1),
+            user_has_liked: wasLiked
+          };
+        })
+      );
+    }
   };
 
   const submitReview = useCallback(async () => {
@@ -223,8 +246,27 @@ export default function MovieDetailPage() {
         <img src={movie?.backdrop || FALLBACK_BACKDROP} alt={movie?.title || "Movie"} />
         <div className="detail-overlay" />
         <div className="detail-content">
-          <div className="detail-poster" style={{ background: movie?.poster || FALLBACK_POSTER }}>
-            <Film size={54} />
+          <div 
+            className="detail-poster" 
+            style={{ 
+              background: movie?.poster ? "transparent" : FALLBACK_POSTER,
+              overflow: "hidden",
+              position: "relative"
+            }}
+          >
+            {movie?.poster ? (
+              <img 
+                src={movie.poster} 
+                alt={movie.title || "Poster"} 
+                style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} 
+              />
+            ) : (
+              <div style={{ padding: "20px", textAlign: "center", color: "#fff", display: "flex", flexDirection: "column", alignItems: "center", gap: "12px" }}>
+                <Film size={36} style={{ opacity: 0.6 }} />
+                <strong style={{ fontSize: "1.2rem", lineHeight: 1.3 }}>{movie?.title || "Unknown Title"}</strong>
+                {movie?.year && <span style={{ opacity: 0.8, fontSize: "0.9rem" }}>{movie.year}</span>}
+              </div>
+            )}
           </div>
           <div className="hero-text-block">
             <div className="genre-line">
@@ -408,11 +450,12 @@ export default function MovieDetailPage() {
                   <div className="review-actions">
                     <button
                       type="button"
-                      className="action-btn like-btn"
-                      aria-label="Like review"
+                      className={`action-btn like-btn ${review.user_has_liked ? 'liked' : ''}`}
+                      aria-label={review.user_has_liked ? "Unlike review" : "Like review"}
                       onClick={() => handleVote(review.review_id)}
+                      style={review.user_has_liked ? { color: "var(--accent-bright, #c77dff)" } : {}}
                     >
-                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill={review.user_has_liked ? "currentColor" : "none"} stroke="currentColor" strokeWidth="2">
                         <path d="M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3zM7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3" />
                       </svg>
                       <span className="count">{review.likes ?? review.likes_count ?? 0}</span>

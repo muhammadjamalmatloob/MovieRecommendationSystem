@@ -28,6 +28,7 @@ users_router = APIRouter(
 )
 
 oauth2_bearer = OAuth2PasswordBearer(tokenUrl="auth/token")
+oauth2_bearer_optional = OAuth2PasswordBearer(tokenUrl="auth/token", auto_error=False)
 
 def get_db():
     db = SessionLocal()
@@ -44,6 +45,11 @@ async def get_current_user(token: Annotated[str, Depends(oauth2_bearer)]):
     if not payload:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Could not authorize user.")
     return payload
+
+async def get_current_user_optional(token: Annotated[str | None, Depends(oauth2_bearer_optional)]):
+    if not token:
+        return None
+    return decode_access_token(token)
 
 @router.post("/", status_code=status.HTTP_201_CREATED)
 async def create_user(db: db_dependency, create_user_request: CreateUserRequest):
