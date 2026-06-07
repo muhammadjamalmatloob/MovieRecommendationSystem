@@ -53,7 +53,22 @@ export default function FriendsPage() {
             ...incoming.map((r) => r.requester_id),
             ...outgoing.map((r) => r.target_id),
           ]);
-          setFindResults((list || []).filter((u) => !existing.has(u.id)));
+          // hydrate_users returns [{user: {...}, mutual_friends, score}]
+          // Unwrap the nested user object and merge mutual_friends data
+          const unwrapped = (list || []).map((item) => {
+            if (item.user) {
+              return {
+                ...item.user,
+                name: item.user.first_name && item.user.second_name
+                  ? `${item.user.first_name} ${item.user.second_name}`.trim()
+                  : item.user.first_name || item.user.second_name || item.user.username,
+                mutual_friends: item.mutual_friends || [],
+                mutual_friends_count: item.mutual_friends ? item.mutual_friends.length : 0,
+              };
+            }
+            return item;
+          });
+          setFindResults(unwrapped.filter((u) => !existing.has(u.id)));
         })
         .catch(() => setFindResults([]))
         .finally(() => setFindLoading(false));
@@ -171,21 +186,23 @@ export default function FriendsPage() {
         <div className="friends-main-column">
           <div className="view-tabs">
             <div>
-              <h1>Friends</h1>
-              <form onSubmit={handleSend} className="search-bar search-bar--friends">
-                <Search size={18} className="text-muted" />
-                <input
-                  type="text"
-                  placeholder="Search or send a request to a user ID..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                />
-                {searchQuery && (
-                  <button type="button" onClick={() => setSearchQuery("")} style={{ color: "var(--text-muted)" }}>
-                    ×
-                  </button>
-                )}
-              </form>
+              <h1>{tab === "find" ? "Find Friends" : "Friends"}</h1>
+              {tab !== "find" && (
+                <form onSubmit={handleSend} className="search-bar search-bar--friends">
+                  <Search size={18} className="text-muted" />
+                  <input
+                    type="text"
+                    placeholder="Search or send a request to a user ID..."
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                  />
+                  {searchQuery && (
+                    <button type="button" onClick={() => setSearchQuery("")} style={{ color: "var(--text-muted)" }}>
+                      ×
+                    </button>
+                  )}
+                </form>
+              )}
               {error && (
                 <p style={{ color: "var(--danger, #ef4444)", fontSize: "0.85rem", marginTop: "0.25rem" }}>
                   {error}
@@ -302,7 +319,7 @@ export default function FriendsPage() {
                           />
                           <div className="profile-text-meta">
                             <h2>{u.name || u.username}</h2>
-                            <p>{u.username}</p>
+                            <p>{u.username} {u.mutual_friends_count > 0 && (<>• <span className="mutual-count-highlight">{u.mutual_friends_count} mutual friends</span></>)}</p>
                           </div>
                         </div>
                         <div className="profile-row-status">

@@ -341,11 +341,13 @@ async def _neo4j(fn, timeout: float = 3.0):
 @router.get("/search", response_model=List[dict], status_code=status.HTTP_200_OK)
 async def search_users(
     query: str = Query(..., min_length=1, description="Search term for username or name"),
+    current_user: user_dependency = None,
     neo4j_db: neo4j_dependency = None
 ):
     """
     Search for users based on partial, case-insensitive matches against 
-    usernames or display names within Neo4j, returning fully hydrated profile data.
+    usernames or display names within Neo4j, returning fully hydrated profile data
+    including mutual friends count relative to the current user.
     """
     cleaned_query = query.strip()
     if not cleaned_query:
@@ -354,29 +356,38 @@ async def search_users(
     # Safe Neo4j case-insensitive regex pattern matching format
     regex_pattern = f"(?i).*{re.escape(cleaned_query)}.*"
 
+    current_user_id = current_user["id"] if current_user else -1
+
+    # Search users AND compute mutual friends with the current user in one query
     cypher_query = """
     MATCH (u:User)
     WHERE u.username =~ $regex 
        OR u.name =~ $regex
-    RETURN DISTINCT u.id AS user_id
+    WITH DISTINCT u
     LIMIT 30
+    OPTIONAL MATCH (me:User {id: $me})-[:FRIENDS_WITH]-(mutual:User)-[:FRIENDS_WITH]-(u)
+    WHERE me <> u
+    WITH u, COLLECT(DISTINCT {id: mutual.id, username: mutual.username}) AS mutual_friends
+    RETURN u.id AS user_id, mutual_friends
     """
 
     try:
-        records = await _neo4j(lambda: list(neo4j_db.run(cypher_query, regex=regex_pattern)))
+        records = await _neo4j(lambda: list(neo4j_db.run(cypher_query, regex=regex_pattern, me=current_user_id)))
     except Exception as e:
         raise HTTPException(status_code=503, detail=f"Neo4j user search unavailable: {e}")
 
-    # Format payload structural layout exactly as expected by hydrate_users: [{"user_id": id}, ...]
-    raw_user_results = [{"user_id": r["user_id"]} for r in records if r["user_id"] is not None]
+    # Include mutual_friends so hydrate_users passes them through to the response
+    raw_user_results = [
+        {
+            "user_id": r["user_id"],
+            "mutual_friends": r.get("mutual_friends", []),
+            "score": 0.0
+        }
+        for r in records if r["user_id"] is not None
+    ]
 
     if not raw_user_results:
         return []
 
-    # Hydrate profile items via the structural user hydration method from services.recommendation
-    # NOTE: `hydrate_users` is an `async def` function; must be awaited.
-    # The previous version called it without `await` and returned a coroutine
-    # object, which FastAPI then tried to serialize as JSON and raised
-    # ResponseValidationError 500.
     hydrated_users = await hydrate_users(raw_user_results)
     return hydrated_users
