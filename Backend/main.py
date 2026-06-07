@@ -5,13 +5,26 @@ from typing import Annotated
 
 from routers.auth import get_current_user, get_db
 from database.pgsql_database import engine, Base, SessionLocal
+from database.pgsql_migrations import ensure_phase1_columns
 import models.pgsql_models as pgsql_models
 import routers.auth as auth
+import routers.movies as movies
+import routers.reviews as reviews
+import routers.watchlist as watchlist
+import routers.friends as friends
+import routers.recommendations as recommendations
 from models.pgsql_schemas import MovieInsert, MovieResponse
 
 app = FastAPI()
 app.include_router(auth.router)
+app.include_router(auth.users_router)
+app.include_router(movies.router)
+app.include_router(reviews.router)
+app.include_router(watchlist.router)
+app.include_router(friends.router)
+app.include_router(recommendations.router)
 pgsql_models.Base.metadata.create_all(bind=engine)
+ensure_phase1_columns(engine)
 
 # ADD CORS MIDDLEWARE 
 app.add_middleware(
@@ -26,15 +39,6 @@ app.add_middleware(
     allow_headers=["*"],                      
 )
 
-app.include_router(auth.router)
-
-def get_db():
-    db = SessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
-
 user_dependency = Annotated[Session, Depends(get_current_user)]
 db_dependency = Annotated[Session, Depends(get_db)]
 
@@ -47,31 +51,41 @@ async def user(user: user_dependency, db: db_dependency):
 @app.post("/insert_movie", status_code=status.HTTP_201_CREATED)
 async def insert_movie(movie: MovieInsert, user: user_dependency, db: db_dependency):
     if not user:
-        raise HTTPException(status_code=401, detail="User not authorized.")    
+        raise HTTPException(status_code=401, detail="User not authorized.")
     if movie.imdb_id:
-        existing_movie = db.query(pgsql_models.Movies).filter(pgsql_models.Movies.imdb_id == movie.imdb_id).first()
+        existing_movie = db.query(pgsql_models.Movies).filter(
+            pgsql_models.Movies.imdb_id == movie.imdb_id
+        ).first()
         if existing_movie:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="A movie with \"{movie.imdb_id}\" as its IMDb ID already exists."
+                detail=f"A movie with IMDb ID {movie.imdb_id} already exists."
             )
     new_movie = pgsql_models.Movies(
         imdb_id=movie.imdb_id,
         title=movie.title,
-        release_year=movie.release_year,
+        tagline=movie.tagline,
+        overview=movie.overview,
+        release_date=movie.release_date,
         runtime_minutes=movie.runtime_minutes,
+        language=movie.language,
         poster_url=movie.poster_url,
-        trailer_url=movie.trailer_url
+        trailer_url=movie.trailer_url,
+        director=movie.director,
+        writers=movie.writers,
+        actors=movie.actors,
+        studios=movie.studios
     )
     try:
         db.add(new_movie)
         db.commit()
+        db.refresh(new_movie)
         return new_movie
     except Exception as e:
         db.rollback()
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Internal server error."
+            detail=f"Internal server error: {str(e)}"
         )
 
 @app.get("/get_movie/{title}", response_model=MovieResponse)

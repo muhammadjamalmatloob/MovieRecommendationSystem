@@ -1,16 +1,10 @@
-import os
-from pathlib import Path
 from pymongo import MongoClient
 
+from core.config import settings
 
-MONGO_URI = os.getenv("MONGO_URI", "mongodb://localhost:27017/")
-DB_NAME = os.getenv("MONGO_DB_NAME", "movie_db")
+client = MongoClient(settings.MONGO_URI)
 
-
-client = MongoClient(MONGO_URI)
-
-
-mongo_db = client[DB_NAME]
+mongo_db = client[settings.MONGO_DB_NAME]
 
 def get_mongo_reviews():
     try:

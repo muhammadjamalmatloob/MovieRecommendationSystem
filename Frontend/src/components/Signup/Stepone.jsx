@@ -9,7 +9,19 @@ export default function StepOne({ data, update, onNext }) {
 
   const validate = () => {
     const e = {};
-    
+
+    if (!data.firstName?.trim()) {
+      e.firstName = "First name is required";
+    } else if (!/^[a-zA-Z][a-zA-Z\s'-]*$/.test(data.firstName.trim())) {
+      e.firstName = "Use letters only";
+    }
+
+    if (!data.lastName?.trim()) {
+      e.lastName = "Last name is required";
+    } else if (!/^[a-zA-Z][a-zA-Z\s'-]*$/.test(data.lastName.trim())) {
+      e.lastName = "Use letters only";
+    }
+
     // 🌟 Updated validation check to reject spaces anywhere in the username
     if (!data.name.trim()) {
       e.name = "Username is required";
@@ -46,8 +58,8 @@ export default function StepOne({ data, update, onNext }) {
         id={name}
         type={type}
         placeholder={placeholder}
-        value={data[name]}
-        
+        value={data[name] ?? ""}
+
         // 🌟 1. Catch the exact moment they press the spacebar
         onKeyDown={(e) => {
           if (name === "name" && e.key === " ") {
@@ -91,7 +103,40 @@ export default function StepOne({ data, update, onNext }) {
         </p>
       </div>
 
-      {/* 🌟 Changed label text to "Username" and placeholder to "johndoe" */}
+      <div className="signup-name-row">
+        <div className={`input-group ${errors.firstName ? "has-error" : ""}`}>
+          <label htmlFor="firstName">First Name</label>
+          <input
+            id="firstName"
+            type="text"
+            placeholder="John"
+            value={data.firstName ?? ""}
+            onChange={(e) => {
+              update({ firstName: e.target.value });
+              setErrors((prev) => ({ ...prev, firstName: "" }));
+            }}
+            autoComplete="given-name"
+          />
+          {errors.firstName && <span className="error-msg">{errors.firstName}</span>}
+        </div>
+
+        <div className={`input-group ${errors.lastName ? "has-error" : ""}`}>
+          <label htmlFor="lastName">Last Name</label>
+          <input
+            id="lastName"
+            type="text"
+            placeholder="Doe"
+            value={data.lastName ?? ""}
+            onChange={(e) => {
+              update({ lastName: e.target.value });
+              setErrors((prev) => ({ ...prev, lastName: "" }));
+            }}
+            autoComplete="family-name"
+          />
+          {errors.lastName && <span className="error-msg">{errors.lastName}</span>}
+        </div>
+      </div>
+
       {field("name", "Username", "text", "johndoe")}
       {field("email", "Email Address", "email", "john@example.com")}
 

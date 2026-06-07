@@ -46,6 +46,22 @@ if errorlevel 1 (
     pause
     exit /b 1
 )
+REM Ask user if they want to continue with database setup
+set /p continue="Do you want to seed initial data to databases? (y/n): "
+if /i "%continue%"=="y" (
+    
+    REM Setup databases
+    echo.
+    echo ========================================================
+    echo  Setting up Databases...
+    echo ========================================================
+    call backend\scripts\seed_all.bat
+    if errorlevel 1 (
+        echo ERROR: Database setup failed
+        pause
+        exit /b 1
+    )
+)
 
 echo.
 echo ========================================================

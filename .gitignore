@@ -31,6 +31,8 @@ secrets.json
 **/secrets.json
 *.ini
 **/*.ini
+package-lock.json
+**/package-lock.json
 
 # =========================
 # Databases
@@ -103,5 +105,33 @@ lerna-debug.log*
 # =========================
 # instructions for agents
 # =========================
-
+opencode.json
 agents.md
+.roo/
+
+# =========================
+# datasets
+# =========================
+
+dataset/
+**/dataset/
+
+# =========================
+# plans
+# =========================
+
+plan.md
+db_refactor_plan.md
+bugs_removal_plan.md
+
+# =========================
+# testing files
+# =========================
+
+phase52_smoketest.ps1
+backend/test_phase52.py
+backend/test_hang.py
+backend/test_phase6.py
+backend/verify_login_fix.py
+backend/diag_bcrypt.py
+AppData/

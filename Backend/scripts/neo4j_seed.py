@@ -1,198 +1,370 @@
 import os
+import sys
 import json
 import pandas as pd
-from neo4j import GraphDatabase
-from dotenv import load_dotenv  
+from dotenv import load_dotenv
 from pathlib import Path
+from neo4j import GraphDatabase
 
 script_dir = Path(__file__).resolve().parent
-base_dir = script_dir.parent  
-env_path = base_dir / '.env'
-
+base_dir = script_dir.parent
+env_path = base_dir / ".env"
+sys.path.insert(0, str(base_dir))
 load_dotenv(dotenv_path=env_path)
 
 NEO4J_URI = os.getenv("NEO4J_URI", "bolt://localhost:7687")
 NEO4J_USER = os.getenv("NEO4J_USER", "neo4j")
 NEO4J_PASSWORD = os.getenv("NEO4J_PASSWORD")
-NEO4J_AUTH = (NEO4J_USER, NEO4J_PASSWORD)
+NEO4J_DB = "moviedb"
 
-
-MOVIES_CSV = os.getenv("MOVIES_CSV")
-CREDITS_CSV = os.getenv("CREDITS_CSV")
+MOVIES_UPDATED_CSV = os.getenv("MOVIES_UPDATED_CSV") or os.getenv("MOVIES_CSV")
+GENRES_CSV = os.getenv("GENRES_CSV")
+MOVIE_GENRES_CSV = os.getenv("MOVIE_GENRES_CSV")
 KEYWORDS_CSV = os.getenv("KEYWORDS_CSV")
-REVIEWS_CSV = os.getenv("REVIEWS_CSV")
-REVIEW_LIKES_CSV = os.getenv("REVIEW_LIKES_CSV")
+CREDITS_CSV = os.getenv("CREDITS_CSV")
+USERS_CSV = os.getenv("USERS_CSV")
+USER_FRIENDS_CSV = os.getenv("USER_FRIENDS_CSV")
 
-def safe_json_parse(val):
+BATCH = 200
+
+
+def _safe_json(val):
     if pd.isna(val) or not isinstance(val, str):
         return []
     try:
         return json.loads(val.replace("'", '"'))
-    except:
+    except Exception:
         return []
 
-def seed_neo4j():
-    
-    all_paths = [MOVIES_CSV, CREDITS_CSV, KEYWORDS_CSV, REVIEWS_CSV, REVIEW_LIKES_CSV]
-    for path in all_paths:
-        if not os.path.exists(path):
-            print(f"Missing file: {path}")
-            return
 
-    driver = GraphDatabase.driver(NEO4J_URI, auth=NEO4J_AUTH)
+def _open_csv(csv_path, **kwargs):
+    """Open a CSV file with UTF-8 + replace errors, then return a pandas DataFrame.
 
-    with driver.session(database="moviedb") as session:
-        print("Configuring Graph Constraints...")
-        session.run("CREATE CONSTRAINT IF NOT EXISTS FOR (m:Movie) REQUIRE m.id IS UNIQUE")
-        session.run("CREATE CONSTRAINT IF NOT EXISTS FOR (u:User) REQUIRE u.id IS UNIQUE")
-        session.run("CREATE CONSTRAINT IF NOT EXISTS FOR (a:Actor) REQUIRE a.id IS UNIQUE")
-        session.run("CREATE CONSTRAINT IF NOT EXISTS FOR (d:Director) REQUIRE d.id IS UNIQUE")
-        session.run("CREATE CONSTRAINT IF NOT EXISTS FOR (g:Genre) REQUIRE g.name IS UNIQUE")
-        session.run("CREATE CONSTRAINT IF NOT EXISTS FOR (k:Keyword) REQUIRE k.name IS UNIQUE")
-        session.run("CREATE CONSTRAINT IF NOT EXISTS FOR (r:Review) REQUIRE r.id IS UNIQUE")
-
-    print("Processing and merging Movie Catalog IDs...")
-    df_m = pd.read_csv(MOVIES_CSV, low_memory=False)
-    df_c = pd.read_csv(CREDITS_CSV)
-    df_k = pd.read_csv(KEYWORDS_CSV)
+    Pandas 3.0+ removed the `errors` argument from read_csv; we wrap the file
+    in a TextIOWrapper with errors='replace' to handle the 4 corrupted bytes
+    found in keywords.csv.
+    """
+    import io
+    with open(csv_path, "r", encoding="utf-8", errors="replace") as f:
+        return pd.read_csv(io.StringIO(f.read()), **kwargs)
 
 
-    for df in [df_m, df_c, df_k]:
-        df['id'] = pd.to_numeric(df['id'], errors='coerce')
-    
-    df_m = df_m.dropna(subset=['id', 'title'])
-    df_m['id'] = df_m['id'].astype(int)
+def _to_int(val, default=None):
+    if pd.isna(val):
+        return default
+    try:
+        return int(float(val))
+    except (ValueError, TypeError):
+        return default
 
-    df_merged = df_m.merge(df_c, on='id', how='left').merge(df_k, on='id', how='left')
 
-    movie_cypher = """
-    UNWIND $batch AS data
-    MERGE (m:Movie {id: data.id})
-    SET m.title = data.title
+def _to_str_or_none(val):
+    if pd.isna(val):
+        return None
+    s = str(val).strip()
+    return s if s else None
 
-    WITH m, data
-    UNWIND data.genres AS g
-    MERGE (genre:Genre {name: g.name})
-    MERGE (m)-[:HAS_GENRE]->(genre)
 
-    WITH m, data
-    UNWIND data.keywords AS k
-    MERGE (kw:Keyword {name: k.name})
-    MERGE (m)-[:HAS_KEYWORD]->(kw)
+def _create_constraints(driver):
+    constraints = [
+        "CREATE CONSTRAINT IF NOT EXISTS FOR (m:Movie)    REQUIRE m.id        IS UNIQUE",
+        "CREATE CONSTRAINT IF NOT EXISTS FOR (m:Movie)    REQUIRE m.tmdb_id   IS UNIQUE",
+        "CREATE CONSTRAINT IF NOT EXISTS FOR (u:User)     REQUIRE u.id        IS UNIQUE",
+        "CREATE CONSTRAINT IF NOT EXISTS FOR (g:Genre)    REQUIRE g.id        IS UNIQUE",
+        "CREATE CONSTRAINT IF NOT EXISTS FOR (k:Keyword)  REQUIRE k.name      IS UNIQUE",
+        "CREATE CONSTRAINT IF NOT EXISTS FOR (a:Actor)    REQUIRE a.id        IS UNIQUE",
+        "CREATE CONSTRAINT IF NOT EXISTS FOR (d:Director) REQUIRE d.id        IS UNIQUE",
+        "CREATE CONSTRAINT IF NOT EXISTS FOR (r:Review)   REQUIRE r.review_id IS UNIQUE",
+    ]
+    with driver.session(database=NEO4J_DB) as s:
+        for c in constraints:
+            s.run(c)
+    print("[neo4j_seed] Constraints ensured (8).")
 
-    WITH m, data
-    UNWIND data.cast AS act
-    MERGE (a:Actor {id: act.id})
-    SET a.name = act.name
-    MERGE (a)-[:ACTED_IN {character_name: act.character, billing_order: act.order}]->(m)
 
-    WITH m, data
-    UNWIND data.crew AS cr
-    WITH m, cr WHERE cr.job = "Director"
-    MERGE (d:Director {id: cr.id})
-    SET d.name = cr.name
+def _create_indexes(driver):
+    indexes = [
+        "CREATE INDEX IF NOT EXISTS FOR (m:Movie) ON (m.tmdb_id)",
+        "CREATE INDEX IF NOT EXISTS FOR (m:Movie) ON (m.id)",
+        "CREATE INDEX IF NOT EXISTS FOR (u:User)  ON (u.id)",
+    ]
+    with driver.session(database=NEO4J_DB) as s:
+        for i in indexes:
+            s.run(i)
+    print("[neo4j_seed] Indexes ensured (3).")
+
+
+def _seed_movies(driver, csv_path):
+    print(f"[neo4j_seed] (1/7) Seeding Movie nodes from {csv_path}...")
+    df = _open_csv(csv_path)
+    df.columns = [c.strip() for c in df.columns]
+    df['id'] = pd.to_numeric(df['id'], errors='coerce')
+    df = df.dropna(subset=['id', 'title'])
+    df['id'] = df['id'].astype(int)
+    df = df.drop_duplicates(subset=['id'])
+
+    rows = []
+    for _, r in df.iterrows():
+        rows.append({
+            "id": int(r['id']),
+            "tmdb_id": _to_int(r.get('tmdb_id')),
+            "title": str(r['title']).strip(),
+            "tagline": _to_str_or_none(r.get('tagline')),
+            "overview": _to_str_or_none(r.get('overview')),
+            "language": _to_str_or_none(r.get('language')) or "English",
+            "avg_rating": float(r.get('avg_rating')) if pd.notna(r.get('avg_rating')) else 0.0,
+            "ratings_count": _to_int(r.get('ratings_count')) or 0,
+            "review_count": _to_int(r.get('review_count')) or 0,
+            "poster_url": _to_str_or_none(r.get('poster_url')),
+        })
+
+    cypher = """
+    UNWIND $batch AS row
+    MERGE (m:Movie {id: row.id})
+    SET m.tmdb_id      = row.tmdb_id,
+        m.title        = row.title,
+        m.tagline      = row.tagline,
+        m.overview     = row.overview,
+        m.language     = row.language,
+        m.avg_rating   = row.avg_rating,
+        m.ratings_count= row.ratings_count,
+        m.review_count = row.review_count,
+        m.poster_url   = row.poster_url
+    """
+    with driver.session(database=NEO4J_DB) as s:
+        for i in range(0, len(rows), BATCH):
+            s.run(cypher, batch=rows[i:i + BATCH])
+    print(f"[neo4j_seed]   -> {len(rows)} Movie nodes.")
+
+
+def _seed_genres(driver, csv_path):
+    print(f"[neo4j_seed] (2/7) Seeding Genre nodes from {csv_path}...")
+    df = _open_csv(csv_path)
+    df.columns = [c.strip() for c in df.columns]
+    rows = [{"id": int(r['id']), "name": str(r['name']).strip()}
+            for _, r in df.iterrows() if pd.notna(r['name'])]
+    cypher = """
+    UNWIND $batch AS row
+    MERGE (g:Genre {id: row.id})
+    SET g.name = row.name
+    """
+    with driver.session(database=NEO4J_DB) as s:
+        for i in range(0, len(rows), BATCH):
+            s.run(cypher, batch=rows[i:i + BATCH])
+    print(f"[neo4j_seed]   -> {len(rows)} Genre nodes.")
+
+
+def _seed_movie_genres(driver, csv_path):
+    print(f"[neo4j_seed] (3/7) Seeding HAS_GENRE edges from {csv_path}...")
+    df = _open_csv(csv_path)
+    df.columns = [c.strip() for c in df.columns]
+    rows = []
+    seen = set()
+    for _, r in df.iterrows():
+        try:
+            mid, gid = int(r['movie_id']), int(r['genre_id'])
+        except (ValueError, TypeError, KeyError):
+            continue
+        if (mid, gid) in seen:
+            continue
+        seen.add((mid, gid))
+        rows.append({"movie_id": mid, "genre_id": gid})
+    cypher = """
+    UNWIND $batch AS row
+    MATCH (m:Movie {id: row.movie_id})
+    MATCH (g:Genre  {id: row.genre_id})
+    MERGE (m)-[:HAS_GENRE]->(g)
+    """
+    with driver.session(database=NEO4J_DB) as s:
+        for i in range(0, len(rows), BATCH):
+            s.run(cypher, batch=rows[i:i + BATCH])
+    print(f"[neo4j_seed]   -> {len(rows)} HAS_GENRE merge attempts (MATCH skips non-existent nodes).")
+
+
+def _seed_keywords(driver, csv_path, pgsql_movie_tmdb_ids):
+    print(f"[neo4j_seed] (4/7) Seeding HAS_KEYWORD edges from {csv_path}...")
+    df = _open_csv(csv_path, on_bad_lines="skip", engine="python")
+    df.columns = [c.strip() for c in df.columns]
+    rows = []
+    skipped_no_movie = 0
+    for _, r in df.iterrows():
+        tmdb_id = _to_int(r.get('tmdb_id'))
+        if tmdb_id is None or tmdb_id not in pgsql_movie_tmdb_ids:
+            skipped_no_movie += 1
+            continue
+        kws = _safe_json(r.get('keywords'))
+        for kw in kws:
+            name = kw.get('name') if isinstance(kw, dict) else None
+            if not name:
+                continue
+            rows.append({"tmdb_id": tmdb_id, "name": str(name).strip()})
+    cypher = """
+    UNWIND $batch AS row
+    MATCH (m:Movie {tmdb_id: row.tmdb_id})
+    MERGE (k:Keyword {name: row.name})
+    MERGE (m)-[:HAS_KEYWORD]->(k)
+    """
+    with driver.session(database=NEO4J_DB) as s:
+        for i in range(0, len(rows), BATCH):
+            s.run(cypher, batch=rows[i:i + BATCH])
+    print(f"[neo4j_seed]   -> {len(rows)} HAS_KEYWORD edges (skipped {skipped_no_movie} rows no_movie).")
+
+
+def _seed_credits(driver, csv_path, pgsql_movie_tmdb_ids):
+    print(f"[neo4j_seed] (5/7) Seeding Actor/Director nodes + edges from {csv_path}...")
+    df = _open_csv(csv_path, usecols=['cast', 'crew', 'tmdb_id'], on_bad_lines="skip", engine="python")
+    actor_rows = []
+    director_rows = []
+    skipped_no_movie = 0
+    for _, r in df.iterrows():
+        tmdb_id = _to_int(r.get('tmdb_id'))
+        if tmdb_id is None or tmdb_id not in pgsql_movie_tmdb_ids:
+            skipped_no_movie += 1
+            continue
+        cast_list = _safe_json(r.get('cast'))[:10]
+        for c in cast_list:
+            if not isinstance(c, dict):
+                continue
+            cid = c.get('id')
+            if cid is None:
+                continue
+            actor_rows.append({
+                "id": int(cid),
+                "name": str(c.get('name', '')).strip(),
+                "character": str(c.get('character', '')).strip(),
+                "order": int(c.get('order', 0)) if c.get('order') is not None else 0,
+                "tmdb_id": tmdb_id
+            })
+        crew_list = _safe_json(r.get('crew'))
+        for cr in crew_list:
+            if not isinstance(cr, dict) or cr.get('job') != 'Director':
+                continue
+            did = cr.get('id')
+            if did is None:
+                continue
+            director_rows.append({
+                "id": int(did),
+                "name": str(cr.get('name', '')).strip(),
+                "tmdb_id": tmdb_id
+            })
+
+    actor_cypher = """
+    UNWIND $batch AS row
+    MATCH (m:Movie {tmdb_id: row.tmdb_id})
+    MERGE (a:Actor {id: row.id})
+    SET a.name = row.name
+    MERGE (a)-[r:ACTED_IN]->(m)
+    SET r.character_name = row.character, r.billing_order = row.order
+    """
+    director_cypher = """
+    UNWIND $batch AS row
+    MATCH (m:Movie {tmdb_id: row.tmdb_id})
+    MERGE (d:Director {id: row.id})
+    SET d.name = row.name
     MERGE (d)-[:DIRECTED]->(m)
     """
+    with driver.session(database=NEO4J_DB) as s:
+        for i in range(0, len(actor_rows), BATCH):
+            s.run(actor_cypher, batch=actor_rows[i:i + BATCH])
+        for i in range(0, len(director_rows), BATCH):
+            s.run(director_cypher, batch=director_rows[i:i + BATCH])
+    print(f"[neo4j_seed]   -> {len(actor_rows)} ACTED_IN, {len(director_rows)} DIRECTED "
+          f"(skipped {skipped_no_movie} rows no_movie).")
 
-    print("Streaming catalog metadata structure to Neo4j...")
-    batch = []
-    with driver.session(database="moviedb") as session:
-        for _, row in df_merged.iterrows():
-            cast_list = safe_json_parse(row.get('cast'))[:5]
-            crew_list = safe_json_parse(row.get('crew'))
-            genres = safe_json_parse(row.get('genres'))
-            keywords = safe_json_parse(row.get('keywords'))
 
-            batch.append({
-                "id": int(row['id']),
-                "title": str(row['title']),
-                "genres": genres,
-                "keywords": keywords,
-                "cast": cast_list,
-                "crew": crew_list
-            })
-            if len(batch) >= 200:
-                session.run(movie_cypher, batch=batch)
-                batch = []
-        if batch:
-            session.run(movie_cypher, batch=batch)
-
-    print("Processing User-Review Identity Network...")
-    df_r = pd.read_csv(REVIEWS_CSV)
-    df_r.columns = [c.strip() for c in df_r.columns]
-    
-    # **CRITICAL FIX**: Coerce sentiment_result to integer type (CSV reads as string)
-    df_r['sentiment_result'] = pd.to_numeric(df_r['sentiment_result'], errors='coerce')
-    df_r['movieId'] = pd.to_numeric(df_r['movieId'], errors='coerce')
-    df_r['userId'] = pd.to_numeric(df_r['userId'], errors='coerce')
-    df_r['review_id'] = pd.to_numeric(df_r['review_id'], errors='coerce')
-    
-    # Drop rows with any missing critical values
-    df_r = df_r.dropna(subset=['userId', 'movieId', 'sentiment_result', 'review_id'])
-
-    review_core_cypher = """
-    UNWIND $batch AS r
-    MERGE (u:User {id: r.userId})
-    MERGE (m:Movie {id: r.movieId})
-    
-    MERGE (u)-[rate:RATED]->(m)
-    SET rate.rating = r.stars
-    
-    MERGE (rev:Review {id: r.reviewId})
-    SET rev.sentiment = r.sentiment
-    MERGE (rev)-[:ABOUT_MOVIE]->(m)
-    MERGE (u)-[:WROTE]->(rev)
+def _seed_users(driver, csv_path):
+    print(f"[neo4j_seed] (6/7) Seeding User nodes from {csv_path}...")
+    df = _open_csv(csv_path)
+    df.columns = [c.strip() for c in df.columns]
+    rows = []
+    for _, r in df.iterrows():
+        try:
+            uid = int(r['id'])
+        except (ValueError, TypeError, KeyError):
+            continue
+        first = _to_str_or_none(r.get('first_name')) or ""
+        last = _to_str_or_none(r.get('last_name')) or ""
+        full_name = f"{first} {last}".strip()
+        rows.append({
+            "id": uid,
+            "username": _to_str_or_none(r.get('username')) or f"user{uid}",
+            "name": full_name
+        })
+    cypher = """
+    UNWIND $batch AS row
+    MERGE (u:User {id: row.id})
+    SET u.username = row.username, u.name = row.name
     """
+    with driver.session(database=NEO4J_DB) as s:
+        for i in range(0, len(rows), BATCH):
+            s.run(cypher, batch=rows[i:i + BATCH])
+    print(f"[neo4j_seed]   -> {len(rows)} User nodes.")
 
-    batch = []
-    with driver.session(database="moviedb") as session:
-        for idx, row in df_r.iterrows():
-            # sentiment_result now safely numeric (0 or 1)
-            sentiment_val = int(row['sentiment_result']) if pd.notna(row['sentiment_result']) else 0
-            sentiment_str = "Positive" if sentiment_val == 1 else "Negative"
-            star_rating = 5 if sentiment_str == "Positive" else 1
-            
-            batch.append({
-                "reviewId": int(row['review_id']),
-                "userId": int(row['userId']),
-                "movieId": int(row['movieId']),
-                "sentiment": sentiment_str,
-                "stars": star_rating
-            })
-            if len(batch) >= 500:
-                session.run(review_core_cypher, batch=batch)
-                batch = []
-        if batch:
-            session.run(review_core_cypher, batch=batch)
 
-    print("Processing Social Endorsements (User-Review Likes)...")
-    df_likes = pd.read_csv(REVIEW_LIKES_CSV)
-    df_likes.columns = [c.strip() for c in df_likes.columns]
-    df_likes = df_likes.dropna(subset=['user_id', 'review_id'])
-
-    likes_cypher = """
-    UNWIND $batch AS l
-    MERGE (u:User {id: l.userId})
-    WITH u, l
-    MATCH (r:Review {id: l.reviewId})
-    MERGE (u)-[:LIKED]->(r)
+def _seed_friendships(driver, csv_path):
+    print(f"[neo4j_seed] (7/7) Seeding FRIENDS_WITH edges from {csv_path}...")
+    df = _open_csv(csv_path)
+    df.columns = [c.strip() for c in df.columns]
+    rows = []
+    for _, r in df.iterrows():
+        try:
+            u1, u2 = int(r['userId_1']), int(r['userId_2'])
+        except (ValueError, TypeError, KeyError):
+            continue
+        rows.append({"u1": u1, "u2": u2})
+    cypher = """
+    UNWIND $batch AS row
+    MATCH (a:User {id: row.u1}), (b:User {id: row.u2})
+    MERGE (a)-[:FRIENDS_WITH]->(b)
+    MERGE (b)-[:FRIENDS_WITH]->(a)
     """
+    with driver.session(database=NEO4J_DB) as s:
+        for i in range(0, len(rows), BATCH):
+            s.run(cypher, batch=rows[i:i + BATCH])
+    print(f"[neo4j_seed]   -> {len(rows) * 2} FRIENDS_WITH edges (bidirectional).")
 
-    batch = []
-    with driver.session(database="moviedb") as session:
-        for _, row in df_likes.iterrows():
-            batch.append({
-                "userId": int(row['user_id']),
-                "reviewId": int(row['review_id'])
-            })
-            if len(batch) >= 500:
-                session.run(likes_cypher, batch=batch)
-                batch = []
-        if batch:
-            session.run(likes_cypher, batch=batch)
 
-    print("Neo4j Database fully constructed with highly optimized index structures!")
-    driver.close()
+def seed_neo4j():
+    paths = {
+        "MOVIES_UPDATED_CSV": MOVIES_UPDATED_CSV,
+        "GENRES_CSV": GENRES_CSV,
+        "MOVIE_GENRES_CSV": MOVIE_GENRES_CSV,
+        "KEYWORDS_CSV": KEYWORDS_CSV,
+        "CREDITS_CSV": CREDITS_CSV,
+        "USERS_CSV": USERS_CSV,
+        "USER_FRIENDS_CSV": USER_FRIENDS_CSV,
+    }
+    for name, path in paths.items():
+        if not path or not os.path.exists(path):
+            print(f"[neo4j_seed] Missing {name}: {path}")
+            return
+
+    from database.pgsql_database import SessionLocal
+    from models.pgsql_models import Movies
+
+    print("[neo4j_seed] Loading PGSQL movie tmdb_id bridge for FK check...")
+    db = SessionLocal()
+    try:
+        pgsql_movie_tmdb_ids = {m.tmdb_id for m in db.query(Movies.tmdb_id).all() if m.tmdb_id is not None}
+    finally:
+        db.close()
+    print(f"[neo4j_seed] PGSQL has {len(pgsql_movie_tmdb_ids)} movies with tmdb_id.")
+
+    driver = GraphDatabase.driver(NEO4J_URI, auth=(NEO4J_USER, NEO4J_PASSWORD))
+    try:
+        _create_constraints(driver)
+        _create_indexes(driver)
+        _seed_movies(driver, MOVIES_UPDATED_CSV)
+        _seed_genres(driver, GENRES_CSV)
+        _seed_movie_genres(driver, MOVIE_GENRES_CSV)
+        _seed_keywords(driver, KEYWORDS_CSV, pgsql_movie_tmdb_ids)
+        _seed_credits(driver, CREDITS_CSV, pgsql_movie_tmdb_ids)
+        _seed_users(driver, USERS_CSV)
+        _seed_friendships(driver, USER_FRIENDS_CSV)
+        print("[neo4j_seed] Done.")
+    finally:
+        driver.close()
+
 
 if __name__ == "__main__":
     seed_neo4j()
