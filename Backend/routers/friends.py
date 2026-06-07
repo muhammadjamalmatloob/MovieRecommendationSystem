@@ -341,7 +341,7 @@ async def _neo4j(fn, timeout: float = 3.0):
 @router.get("/search", response_model=List[dict], status_code=status.HTTP_200_OK)
 async def search_users(
     query: str = Query(..., min_length=1, description="Search term for username or name"),
-    neo4j_db: neo4j_dependency = Depends(get_neo4j_session)
+    neo4j_db: neo4j_dependency = None
 ):
     """
     Search for users based on partial, case-insensitive matches against 

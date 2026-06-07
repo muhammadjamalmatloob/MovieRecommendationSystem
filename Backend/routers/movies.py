@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status, Query
 from typing import Annotated, List
 from sqlalchemy.orm import Session
 from neo4j import Session as Neo4jSession
@@ -130,8 +130,8 @@ async def _neo4j(fn, timeout: float = 3.0):
 
 @router.get("/search", response_model=List[dict], status_code=status.HTTP_200_OK)
 async def search_movies(
-    query: str,
-    neo4j_db: neo4j_dependency
+    query: str = Query(..., min_length=1, description="Search term for title, genre, or keyword"),
+    neo4j_db: neo4j_dependency = None
 ):
     """
     Search movies based on partial string matching against titles, 
