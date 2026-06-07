@@ -4,11 +4,12 @@ import { FiCheck as Check, FiChevronLeft as ChevronLeft, FiFilm as Film, FiPlay 
 import Stars from "../components/Sentix/Stars";
 import TrailerModal from "../components/Sentix/TrailerModal";
 import { createReview, getMovieReviews, likeReview } from "../services/reviewService";
-import { getBecauseYouWatched, rateMovie } from "../services/movieService";
+import { getBecauseYouWatched, getMovieById, rateMovie } from "../services/movieService";
 import { getMyFriends } from "../services/friendsService";
 import { recommendMovieToFriend } from "../services/recommendationService";
 import MovieRail from "../components/Sentix/MovieRail";
 import { avatarUrlFromName } from "../components/Sentix/AvatarPickerGrid";
+import { formatReviewDate } from "../utils/time";
 
 const FALLBACK_BACKDROP = "https://images.unsplash.com/photo-1536440136628-849c177e76a1?w=1600";
 const FALLBACK_POSTER = "linear-gradient(135deg, #9b5de5, #f72585)";
@@ -18,15 +19,30 @@ export default function MovieDetailPage() {
   const { id } = useParams();
   const movieId = Number(id);
   const navigate = useNavigate();
-  const { allMovies = [], onSelect, watchlist } = useOutletContext();
+  const { allMovies = [], onSelect, watchlist, userProfile } = useOutletContext();
   const { isInWatchlist, toggle: onToggleWatchlist } = watchlist;
-  const movie = useMemo(
-    () => allMovies.find((item) => item.id === movieId) || null,
-    [allMovies, movieId]
-  );
+
+  // Movie lookup: try the cached rails first; if the movie isn't there
+  // (deep-link from a notification, refresh on a movie never seen in a rail)
+  // fall back to GET /movies/{id} so the page always has a real movie.
+  const [movie, setMovie] = useState(() => {
+    const cached = allMovies.find((m) => m.id === movieId);
+    return cached || null;
+  });
+  useEffect(() => {
+    const cached = allMovies.find((m) => m.id === movieId);
+    if (cached) { setMovie(cached); return; }
+    let cancelled = false;
+    getMovieById(movieId)
+      .then((m) => { if (!cancelled) setMovie(m); })
+      .catch(() => { if (!cancelled) setMovie(null); });
+    return () => { cancelled = true; };
+    // allMovies is intentionally a fallback; we only want to refetch when
+    // the route id changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [movieId]);
 
   const [reviewsList, setReviewsList] = useState([]);
-  const [userInteractions, setUserInteractions] = useState({});
   const [showTrailer, setShowTrailer] = useState(false);
   const [reviewText, setReviewText] = useState("");
   const [rating, setRating] = useState(0);
@@ -56,15 +72,19 @@ export default function MovieDetailPage() {
           id: r.review_id,
           user_id: r.user_id,
           name: r.username || `User #${r.user_id}`,
-          avatar: r.user_avatar && r.user_avatar.includes(".svg") ? `/avatars/${r.user_avatar}` : (r.user_avatar || FALLBACK_AVATAR(r.user_id)),
+          avatar: r.user_avatar
+            ? (r.user_avatar.startsWith("/") || r.user_avatar.startsWith("http")
+                ? r.user_avatar
+                : avatarUrlFromName(r.user_avatar))
+            : FALLBACK_AVATAR(r.user_id),
           rating: r.sentiment_result === 1 ? 5 : 1,
           tone: r.sentiment_result === 1 ? "positive" : "negative",
-          date: new Date().toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }),
+          date: formatReviewDate(r.created_at),
           text: r.review_text,
           sentiment_result: r.sentiment_result,
           likes_count: r.likes_count || 0,
           likes: r.likes_count || 0,
-          dislikes: 0,
+          created_at: r.created_at || null,
         })));
         setBecauseMovies(becauseData);
       })
@@ -98,8 +118,11 @@ export default function MovieDetailPage() {
     [reviewsList]
   );
 
-  const visibleReviews = reviewsList.filter(
-    (r) => filter === "all" || r.tone === filter
+  const visibleReviews = useMemo(
+    () => [...reviewsList]
+      .filter((r) => filter === "all" || r.tone === filter)
+      .sort((a, b) => (b.review_id ?? 0) - (a.review_id ?? 0)),
+    [reviewsList, filter]
   );
 
   const filteredFriends = useMemo(() => {
@@ -117,15 +140,15 @@ export default function MovieDetailPage() {
       setRating(stars);
       try {
         const result = await rateMovie(movieId, stars);
-        if (movie) {
-          movie.avg_rating = result.avg_rating;
-          movie.ratings_count = result.ratings_count;
-        }
+        setMovie((prev) => prev
+          ? { ...prev, avg_rating: result.avg_rating, ratings_count: result.ratings_count }
+          : prev
+        );
       } catch (err) {
         setPostError(err.message);
       }
     },
-    [movieId, movie]
+    [movieId]
   );
 
   const handleRecommend = useCallback(
@@ -141,26 +164,11 @@ export default function MovieDetailPage() {
     [recommendedIds, movieId]
   );
 
-  const handleVote = (reviewId, voteType) => {
-    const current = userInteractions[reviewId];
-    setUserInteractions((prev) => ({
-      ...prev,
-      [reviewId]: current === voteType ? null : voteType,
-    }));
+  const handleVote = (reviewId) => {
     setReviewsList((prev) =>
       prev.map((review) => {
         if (review.review_id !== reviewId) return review;
-        const likes = review.likes ?? 0;
-        const dislikes = review.dislikes ?? 0;
-        let nl = likes, nd = dislikes;
-        if (voteType === "like") {
-          if (current === "like") nl -= 1;
-          else { nl += 1; if (current === "dislike") nd -= 1; }
-        } else if (voteType === "dislike") {
-          if (current === "dislike") nd -= 1;
-          else { nd += 1; if (current === "like") nl -= 1; }
-        }
-        return { ...review, likes: nl, dislikes: nd };
+        return { ...review, likes: (review.likes ?? 0) + 1 };
       })
     );
     likeReview(reviewId).catch(() => { });
@@ -172,18 +180,25 @@ export default function MovieDetailPage() {
     setPostError(null);
     try {
       const result = await createReview(movieId, reviewText);
+      const profile = userProfile?.profile;
+      const apiReview = result.review || {};
+      const resolvedAvatar = apiReview.user_avatar
+        ? avatarUrlFromName(apiReview.user_avatar)
+        : (profile?.avatarUrl
+            || avatarUrlFromName(profile?.profile)
+            || FALLBACK_AVATAR(apiReview.user_id));
       const newReview = {
-        review_id: result.review.review_id,
-        id: result.review.review_id,
-        user_id: result.review.user_id,
-        name: "You",
-        avatar: FALLBACK_AVATAR(result.review.user_id),
-        rating: result.review.sentiment_result === 1 ? 5 : 1,
-        tone: result.review.sentiment_result === 1 ? "positive" : "negative",
-        date: "Just now",
-        text: result.review.review_text,
+        review_id: apiReview.review_id,
+        id: apiReview.review_id,
+        user_id: apiReview.user_id,
+        name: apiReview.username || profile?.username || "You",
+        avatar: resolvedAvatar,
+        rating: apiReview.sentiment_result === 1 ? 5 : 1,
+        tone: apiReview.sentiment_result === 1 ? "positive" : "negative",
+        date: formatReviewDate(apiReview.created_at),
+        text: apiReview.review_text,
         likes: 0,
-        dislikes: 0,
+        created_at: apiReview.created_at || null,
       };
       setReviewsList((prev) => [newReview, ...prev]);
       setReviewText("");
@@ -193,7 +208,7 @@ export default function MovieDetailPage() {
       setPostError(err.message);
       setPosted(false);
     }
-  }, [reviewText, rating, movieId]);
+  }, [reviewText, rating, movieId, userProfile]);
 
   return (
     <main className="movie-detail-container">
@@ -266,6 +281,17 @@ export default function MovieDetailPage() {
             </div>
           </article>
 
+          {becauseMovies.length > 0 && (
+            <MovieRail
+              title="Because you watched this"
+              movies={becauseMovies}
+              onSelect={(id) => { window.scrollTo({ top: 0, behavior: "smooth" }); onSelect?.(id); }}
+              isInWatchlist={isInWatchlist}
+              onToggleWatchlist={onToggleWatchlist}
+              infiniteLoop={false}
+            />
+          )}
+
           <article className="surface-panel write-review-panel">
             <h2>Write a review</h2>
             <textarea
@@ -287,17 +313,6 @@ export default function MovieDetailPage() {
               </button>
             </div>
           </article>
-
-          {becauseMovies.length > 0 && (
-            <MovieRail
-              title="Because you watched this"
-              movies={becauseMovies}
-              onSelect={(id) => { window.scrollTo({ top: 0, behavior: "smooth" }); onSelect?.(id); }}
-              isInWatchlist={isInWatchlist}
-              onToggleWatchlist={onToggleWatchlist}
-              infiniteLoop={false}
-            />
-          )}
         </div>
 
         <aside className="surface-panel recommend-sidebar-panel">
@@ -373,11 +388,7 @@ export default function MovieDetailPage() {
           <p style={{ padding: "1rem", color: "var(--text-muted)" }}>No reviews yet. Be the first!</p>
         ) : (
           <div className="review-list">
-            {visibleReviews.map((review) => {
-              const currentStatus = userInteractions[review.review_id];
-              const isLiked = currentStatus === "like";
-              const isDisliked = currentStatus === "dislike";
-              return (
+            {visibleReviews.map((review) => (
                 <article className="review-card" key={review.review_id}>
                   <div className="review-author-header">
                     <div className="author-details">
@@ -397,30 +408,18 @@ export default function MovieDetailPage() {
                   <div className="review-actions">
                     <button
                       type="button"
-                      className={`action-btn like-btn ${isLiked ? "active" : ""}`}
+                      className="action-btn like-btn"
                       aria-label="Like review"
-                      onClick={() => handleVote(review.review_id, "like")}
+                      onClick={() => handleVote(review.review_id)}
                     >
-                      <svg width="16" height="16" viewBox="0 0 24 24" fill={isLiked ? "currentColor" : "none"} stroke="currentColor" strokeWidth="2">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                         <path d="M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3zM7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3" />
                       </svg>
                       <span className="count">{review.likes ?? review.likes_count ?? 0}</span>
                     </button>
-                    <button
-                      type="button"
-                      className={`action-btn dislike-btn ${isDisliked ? "active" : ""}`}
-                      aria-label="Dislike review"
-                      onClick={() => handleVote(review.review_id, "dislike")}
-                    >
-                      <svg width="16" height="16" viewBox="0 0 24 24" fill={isDisliked ? "currentColor" : "none"} stroke="currentColor" strokeWidth="2">
-                        <path d="M10 15v4a3 3 0 0 0 3 3l4-9V2H5.72a2 2 0 0 0-2 1.7l-1.38 9a2 2 0 0 0 2 2.3zm7-13h3a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-3" />
-                      </svg>
-                      <span className="count">{review.dislikes ?? 0}</span>
-                    </button>
                   </div>
                 </article>
-              );
-            })}
+            ))}
           </div>
         )}
       </section>

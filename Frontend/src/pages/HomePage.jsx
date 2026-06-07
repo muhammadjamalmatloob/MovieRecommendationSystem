@@ -1,9 +1,10 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useOutletContext } from "react-router-dom";
 import { FiSearch, FiX, FiClock, FiPlay, FiPlus } from "react-icons/fi";
 import MoviePoster from "../components/Sentix/MoviePoster";
 import MovieRail from "../components/Sentix/MovieRail";
 import Stars from "../components/Sentix/Stars";
+import { getAllGenres, searchMovies } from "../services/movieService";
 
 export default function HomePage() {
   const { onSelect, watchlist, moviesData } = useOutletContext();
@@ -13,6 +14,48 @@ export default function HomePage() {
   const [query, setQuery] = useState("");
   const [selectedGenres, setSelectedGenres] = useState([]);
   const [releaseEra, setReleaseEra] = useState("All Time");
+
+  // Genres catalog: hydrated once on mount from /movies/genres.
+  const [allGenres, setAllGenres] = useState(["All"]);
+  useEffect(() => {
+    let cancelled = false;
+    getAllGenres()
+      .then((list) => {
+        if (cancelled || !Array.isArray(list) || list.length === 0) return;
+        setAllGenres(["All", ...list]);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
+
+  // Search results: debounced fetch from /movies/search.
+  // Only fires when the Search tab is active AND at least one filter is non-empty.
+  const [searchResults, setSearchResults] = useState([]);
+  const [searching, setSearching] = useState(false);
+  const hasActiveFilter =
+    (query && query.trim().length > 0) ||
+    selectedGenres.length > 0 ||
+    releaseEra !== "All Time";
+
+  useEffect(() => {
+    if (view !== "search") return;
+    if (!hasActiveFilter) {
+      setSearchResults([]);
+      return;
+    }
+    setSearching(true);
+    const handle = setTimeout(() => {
+      searchMovies({
+        query,
+        genres: selectedGenres,
+        era: releaseEra,
+      })
+        .then((list) => setSearchResults(list))
+        .catch(() => setSearchResults([]))
+        .finally(() => setSearching(false));
+    }, 350);
+    return () => clearTimeout(handle);
+  }, [view, query, selectedGenres, releaseEra, hasActiveFilter]);
 
   const allMovies = useMemo(() => {
     const seen = new Set();
@@ -24,30 +67,6 @@ export default function HomePage() {
   }, [forYou, trending, friends]);
 
   const topMovie = allMovies.length > 0 ? allMovies[0] : null;
-
-  const allGenres = useMemo(() => {
-    const genreSet = new Set();
-    allMovies.forEach((m) => (m.genres || []).forEach((g) => genreSet.add(g)));
-    return ["All", ...genreSet];
-  }, [allMovies]);
-
-  const filteredMovies = allMovies.filter((movie) => {
-    const matchesQuery =
-      !query ||
-      movie.title.toLowerCase().includes(query.toLowerCase()) ||
-      (movie.genres || []).some((g) => g.toLowerCase().includes(query.toLowerCase()));
-
-    const matchesGenres =
-      selectedGenres.length === 0 ||
-      selectedGenres.every((g) => (movie.genres || []).includes(g));
-
-    const matchesEra =
-      releaseEra === "All Time" ||
-      (releaseEra === "2020s" && (movie.year || 0) >= 2020) ||
-      (releaseEra === "2010s" && (movie.year || 0) >= 2010 && (movie.year || 0) < 2020);
-
-    return matchesQuery && matchesGenres && matchesEra;
-  });
 
   const toggleGenre = (genre) => {
     if (genre === "All") {
@@ -214,7 +233,7 @@ export default function HomePage() {
             </div>
 
             <div className="search-main">
-              {!query && selectedGenres.length === 0 ? (
+              {!hasActiveFilter ? (
                 <>
                   <div className="popular-searches">
                     <h3>Popular Searches</h3>
@@ -241,23 +260,33 @@ export default function HomePage() {
                     ))}
                   </div>
                 </>
+              ) : searching ? (
+                <p className="results-count" style={{ color: "var(--text-muted)" }}>
+                  Searching…
+                </p>
               ) : (
                 <>
                   <p className="results-count">
-                    {filteredMovies.length} results for <strong>"{query || "your filters"}</strong>
+                    {searchResults.length} result{searchResults.length === 1 ? "" : "s"} for <strong>"{query || "your filters"}"</strong>
                   </p>
-                  <div className="search-results">
-                    {filteredMovies.map((movie) => (
-                      <MoviePoster
-                        key={movie.id}
-                        movie={movie}
-                        onSelect={onSelect}
-                        compact
-                        inWatchlist={isInWatchlist?.(movie.id)}
-                        onToggleWatchlist={onToggleWatchlist}
-                      />
-                    ))}
-                  </div>
+                  {searchResults.length === 0 ? (
+                    <p style={{ padding: "1rem 0", color: "var(--text-muted)" }}>
+                      No movies match. Try a different search.
+                    </p>
+                  ) : (
+                    <div className="search-results">
+                      {searchResults.map((movie) => (
+                        <MoviePoster
+                          key={movie.id}
+                          movie={movie}
+                          onSelect={onSelect}
+                          compact
+                          inWatchlist={isInWatchlist?.(movie.id)}
+                          onToggleWatchlist={onToggleWatchlist}
+                        />
+                      ))}
+                    </div>
+                  )}
                 </>
               )}
             </div>

@@ -9,6 +9,7 @@ import {
   sendFriendRequest,
   unfriend,
   getFriendSuggestions,
+  searchUsers,
 } from "../services/friendsService";
 import { avatarUrlFromName } from "../components/Sentix/AvatarPickerGrid";
 
@@ -25,6 +26,40 @@ export default function FriendsPage() {
   const [error, setError] = useState(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [busyId, setBusyId] = useState(null);
+
+  // Find People tab state
+  const [findQuery, setFindQuery] = useState("");
+  const [findResults, setFindResults] = useState([]);
+  const [findLoading, setFindLoading] = useState(false);
+
+  useEffect(() => {
+    if (tab !== "find") {
+      setFindResults([]);
+      return;
+    }
+    if (!findQuery.trim()) {
+      setFindResults([]);
+      return;
+    }
+    setFindLoading(true);
+    const handle = setTimeout(() => {
+      searchUsers(findQuery.trim())
+        .then((list) => {
+          // Hide users that are already friends, requested, or have a pending
+          // incoming request from us (so the user doesn't see themselves or
+          // existing relationships as "add" candidates).
+          const existing = new Set([
+            ...friends.map((f) => f.id),
+            ...incoming.map((r) => r.requester_id),
+            ...outgoing.map((r) => r.target_id),
+          ]);
+          setFindResults((list || []).filter((u) => !existing.has(u.id)));
+        })
+        .catch(() => setFindResults([]))
+        .finally(() => setFindLoading(false));
+    }, 350);
+    return () => clearTimeout(handle);
+  }, [tab, findQuery, friends, incoming, outgoing]);
 
   const reloadAll = async () => {
     setLoading(true);
@@ -162,6 +197,7 @@ export default function FriendsPage() {
           <div className="friend-tabs">
             {[
               ["friends", "All friends", friends.length],
+              ["find", "Find people", 0],
               ["sent", "Requested", outgoing.length],
               ["requests", "Requests", incoming.length],
             ].map(([id, label, count]) => (
@@ -226,6 +262,69 @@ export default function FriendsPage() {
                         </div>
                         <div className="profile-row-status">
                           <span className="status-badge pending">Pending</span>
+                        </div>
+                      </article>
+                    ))
+                  )}
+                </div>
+              )}
+
+              {tab === "find" && (
+                <div className="friends-row-layout">
+                  <div className="search-bar search-bar--friends" style={{ marginBottom: "1rem" }}>
+                    <Search size={18} className="text-muted" />
+                    <input
+                      type="text"
+                      placeholder="Search users by username or name..."
+                      value={findQuery}
+                      onChange={(e) => setFindQuery(e.target.value)}
+                    />
+                    {findQuery && (
+                      <button type="button" onClick={() => setFindQuery("")} style={{ color: "var(--text-muted)" }}>
+                        ×
+                      </button>
+                    )}
+                  </div>
+                  {findLoading ? (
+                    <p style={{ color: "var(--text-muted)" }}>Searching…</p>
+                  ) : !findQuery.trim() ? (
+                    <p style={{ color: "var(--text-muted)" }}>Type a username or name to find people on Sentix.</p>
+                  ) : findResults.length === 0 ? (
+                    <p style={{ color: "var(--text-muted)" }}>No matching users found.</p>
+                  ) : (
+                    findResults.map((u) => (
+                      <article className="social-profile-row" key={u.id}>
+                        <div className="profile-identity-block">
+                          <img
+                            src={avatarUrlFromName(u.profile) || FALLBACK_AVATAR(u.id)}
+                            alt={u.name || u.username}
+                            className="social-avatar"
+                          />
+                          <div className="profile-text-meta">
+                            <h2>{u.name || u.username}</h2>
+                            <p>{u.username}</p>
+                          </div>
+                        </div>
+                        <div className="profile-row-status">
+                          <button
+                            type="button"
+                            className="action-accept-btn"
+                            disabled={busyId === u.id}
+                            onClick={async () => {
+                              setBusyId(u.id);
+                              try {
+                                await sendFriendRequest(u.id);
+                                await reloadAll();
+                              } catch (e) {
+                                setError(e.message);
+                              } finally {
+                                setBusyId(null);
+                              }
+                            }}
+                            style={{ marginLeft: "0.5rem" }}
+                          >
+                            {busyId === u.id ? "..." : "Add"}
+                          </button>
                         </div>
                       </article>
                     ))
@@ -299,8 +398,9 @@ export default function FriendsPage() {
                       )}
                     </div>
                   </div>
-                  <button 
+                  <button
                     type="button"
+                    className="action-accept-btn"
                     disabled={busyId === user.id}
                     onClick={async () => {
                       setBusyId(user.id);

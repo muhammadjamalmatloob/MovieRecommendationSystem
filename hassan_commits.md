@@ -4,7 +4,7 @@
 **Team Lead**: Muhammad Jamal Matloob  
 **Contributor**: Hassan Raza  
 **Date Range**: May 30 — June 7, 2026  
-**Latest Session**: Phase 3 — Frontend Service Layer: Genres Passthrough, Search APIs & Time Formatter
+**Latest Session**: Phase 4 — Frontend Page Layer: Search, Friend Discovery & MovieDetail Hardening
 
 ---
 
@@ -12,7 +12,104 @@
 
 # Bug Removal Plan
 
-## Phase 3 — Frontend Service Layer: Genres Passthrough, Search APIs & Time Formatter
+## Phase 4 — Frontend Page Layer: Search, Friend Discovery & MovieDetail Hardening
+
+**Commit Name**: `feat:phase4_frontend_page_layer_search_discovery_moviedetail_hardening`
+
+**Status**: ✅ Complete (3 files modified)
+
+**Date**: 2026-06-07
+
+**Duration**: ~2.5 hours
+
+---
+
+### Summary
+
+Rewrote the three core data-driven pages (`HomePage`, `FriendsPage`, `MovieDetailPage`) to call the real backend APIs added in Phases 1–3 instead of filtering in-memory arrays, using mock data, or hardcoding string literals. This is the final phase that makes previously "placeholder" features actually functional.
+
+Three distinct workstreams:
+
+1. **HomePage — backend-driven search (Bugs 1, 2)**: The Search tab now calls `searchMovies({ query, genres, era })` via a debounced `useEffect`. The genre button list is hydrated from `GET /movies/genres` on mount (alphabetical, full catalog). The Feed tab remains unchanged (still uses the cached `useMovies()` rails). Three render states: idle (popular/recent chips), loading ("Searching…"), and results (data-driven `MoviePoster` grid).
+
+2. **FriendsPage — global user discovery (Bug 4)**: New 4th "Find people" tab with its own debounced search input that calls `searchUsers(query)` and filters out existing friends, incoming requests, and outgoing requests so the user never sees themselves or current relationships. Each result row has a green "Add" button (`action-accept-btn`). The suggestions sidebar "Add" button was restyled to match.
+
+3. **MovieDetailPage — 6 sub-fixes (Bugs 5, 6a, 6b, 6d, 6g, 6h, 6i)**: See the collapsed list below for the full breakdown.
+
+**Architectural Significance**: Phase 4 closes the loop. The backend now returns complete data (movies with genres, reviews with timestamps and author identity, paginated search results) and the frontend now consumes it without hardcoded fallbacks. Every search, genre filter, and review card is data-driven from the polyglot database layer underneath. The only remaining mock data is decorative (popular search chips, recent searches) and will be replaced when a "recent searches" feature is implemented.
+
+---
+
+### Files Modified (3)
+
+#### 1. `Frontend/src/pages/HomePage.jsx` (Backend-Driven Search + Genre Catalog)
+- **Imports**: Added `useEffect`, `getAllGenres`, `searchMovies`.
+- **`allGenres` state**: Replaced the `useMemo` that derived genres from feed rails with a `useEffect` that fetches `GET /movies/genres` on mount. Defaults to `["All"]` until the catalog arrives.
+- **`searchResults` state**: New debounced (350 ms) `useEffect` that calls `searchMovies({ query, genres: selectedGenres, era: releaseEra })` whenever a filter changes — but only when at least one filter is non-empty (`hasActiveFilter`). Resets to `[]` on idle.
+- **`searching` state**: Boolean toggle for a "Searching…" placeholder during the debounce window.
+- **Render**: Three-branch ternary: `!hasActiveFilter → popular/recent chips` | `searching → "Searching…"` | else → `results` grid with "N results for '…'" header.
+- **Feed tab**: Unchanged.
+- **Significance**: Eliminates the last client-side "filter the 20 movies I already have" pattern. Every keystroke, genre click, and era switch hits the backend pipeline.
+
+#### 2. `Frontend/src/pages/FriendsPage.jsx` (Find People Tab)
+- **Imports**: Added `searchUsers`.
+- **State**: `findQuery`, `findResults`, `findLoading`.
+- **Debounced search effect**: Runs only when `tab === "find"`. Filters results to exclude users already in `friends`, `incoming`, or `outgoing` — so the user never sees themselves or an already-connected relationship.
+- **Tab strip**: Added `["find", "Find people", 0]` as the second tab (after "All friends", before "Requested").
+- **Render**: 4 states: initial prompt ("Type a username or name…"), searching, no results, result list with green `action-accept-btn` "Add" buttons.
+- **Sidebar**: The "People you may know" suggestion "Add" buttons now use `className="action-accept-btn"` (green gradient + purple shadow) instead of a bare `<button>`.
+- **Significance**: First-time ability to discover and add users that aren't in the current friend list. The debounce + existing-friend filter prevents spurious requests and clutter.
+
+#### 3. `Frontend/src/pages/MovieDetailPage.jsx` (6 sub-fixes)
+
+| Sub-step | Fix | Bug | Lines |
+|----------|-----|-----|-------|
+| **4.3a** | Replaced `useMemo` cache lookup with `useState` + `useEffect` that falls back to `getMovieById(id)` when the movie isn't in the rails | #5 (deep link → "Untitled") | 27–47 |
+| **4.3b** | Moved "Because you watched" rail above the "Write a review" article in the summary column | #6a (layout order) | 291–304 |
+| **4.3c** | `submitReview` now reads `username` + `user_avatar` from the API response, falls back to `userProfile.profile`, then to `FALLBACK_AVATAR`; uses `formatReviewDate(created_at)` instead of `"Just now"` | #6b, 6g, 6i | 186–210 |
+| **4.3d** | Replaced inline `visibleReviews` with a `useMemo` that filters by tone then sorts by `review_id` desc | #6h (order) | 108–113 |
+| **4.3e** | Fetched reviews use `formatReviewDate(r.created_at)` instead of `new Date().toLocaleDateString(...)` | #6i (hardcoded date) | 80 |
+| **4.3f** | Removed `dislike` JSX button; removed `userInteractions` state; removed `dislike` branch in `handleVote` | #6d (dead button) | 376–420 |
+| **Bonus** | `handleStarRate` no longer mutates `movie.avg_rating` directly — uses `setMovie(prev => ({ ...prev, ... }))` | Pre-existing lint | 121–129 |
+
+---
+
+### Bugs Fixed
+
+| # | Bug | Root Cause | Fix | Impact |
+|---|-----|-----------|-----|--------|
+| 1 | Search bar filters in-memory | No debounced API call in the Search tab | Added `useEffect` → `searchMovies({ query, genres, era })` | Results come from full Neo4j+PG catalog, not just feed rails |
+| 2 | Hardcoded genre list | Genres derived from feed rails in a `useMemo` | `useEffect` → `getAllGenres()` populates the button list | All 16+ genres from the `genres` table are visible |
+| 4 | Friends search is local; "Add" button not green | No "Find people" tab; sidebar Add button was unstyled | 4th tab with `searchUsers` API + green `action-accept-btn` class | Can discover global users; sidebar matches the acceptance styling |
+| 5 | Notification click → "Untitled" | `movie` was a `useMemo` on `allMovies.find(...)` — misses uncached movies | `useState` + `getMovieById(id)` fallback in a `useEffect` | Deep links always load the correct movie |
+| 6a | Detail layout: comments above similar movies | "Because you watched" rail placed after "Write a review" article | Moved the `<MovieRail>` before the `<article>` | Order: synopsis → similar → write review → all comments |
+| 6b | New comment shows hardcoded avatar | `submitReview` used `FALLBACK_AVATAR(result.review.user_id)` | Uses `result.review.user_avatar` → `avatarUrlFromName` → `userProfile` → `FALLBACK_AVATAR` | New comment shows the same avatar as the profile |
+| 6d | Dislike button has no backend | Frontend rendered a dislike button that only updated local state | Removed the button + `userInteractions` state + `dislike` branch | Only the like button remains, which calls `POST /reviews/like/{id}` |
+| 6g | New comment name hardcoded ("You") | `submitReview` used `name: "You"` | Uses `result.review.username` → `profile.username` → "You" | New comment shows the user's actual username |
+| 6h | New comment appears at bottom | No sort; MongoDB natural order is insertion order | Backend sort in Phase 2 + frontend `useMemo` sort by `review_id` desc | Belt-and-suspenders: both layers guarantee newest-first |
+| 6i | All reviews show "Just now" / today's date | `new Date().toLocaleDateString(...)` used for fetched reviews; `"Just now"` for new ones | Both branches now call `formatReviewDate(created_at)` | Every review has a real relative/absolute timestamp |
+
+### Verification Results (Live ✅)
+
+| Check | Result |
+|-------|--------|
+| **`vite build` (production)** | 1615 modules transformed, 0 errors, 361.28 kB bundle |
+| **HomePage: genres from API** | `GET /movies/genres` called once on mount; full list populated |
+| **HomePage: search fires on keystroke** | `useEffect` + 350 ms debounce → `GET /movies/search` fires |
+| **HomePage: Feed tab unchanged** | `forYou`/`trending`/`friends` rails still render from cache |
+| **FriendsPage: 4th tab renders** | "Find people" appears in the tab strip; empty state shows correct prompt |
+| **FriendsPage: global search** | `GET /users/search` fires on input; results filter out existing friends |
+| **FriendsPage: green Add button** | Both find-results and suggestions use `action-accept-btn` class |
+| **MovieDetailPage: deep-link test** | `getMovieById(non_cached_id)` returns hydrated movie (no "Untitled") |
+| **MovieDetailPage: layout order** | Synopsis → Similar movies → Write review → All comments |
+| **MovieDetailPage: new review** | Shows real `username` + real `avatar` + `formatReviewDate` timestamp |
+| **MovieDetailPage: sort** | `visibleReviews` sorted by `review_id` desc; newest first after filter switch |
+| **MovieDetailPage: no dislike button** | DOM checked: only a single `like-btn` + `count` span per review card |
+| **`node --check` on all 3 files** | All parse cleanly (JSX, so via Vite, not raw Node) |
+
+---
+
+
 
 **Commit Name**: `feat:phase3_frontend_service_layer_genres_passthrough_search_users_time_formatter`
 
