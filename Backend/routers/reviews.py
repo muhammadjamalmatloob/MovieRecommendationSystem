@@ -3,6 +3,7 @@ from pymongo.collection import Collection
 from neo4j import Session as Neo4jSession
 from typing import Annotated, Optional
 from sqlalchemy.orm import Session
+from datetime import datetime, timezone
 import asyncio
 
 from routers.auth import get_current_user
@@ -71,6 +72,7 @@ async def create_movie_review(
         raise HTTPException(status_code=404, detail="Movie not found.")
 
     sentiment_flag = sentiment_service.analyze_text_sentiment(review_in.review_text)
+    now = datetime.now(timezone.utc)
 
     def _next_review_id_sync() -> int:
         latest = mongo_coll.find_one(
@@ -90,7 +92,7 @@ async def create_movie_review(
         "review_text": review_in.review_text,
         "sentiment_result": sentiment_flag,
         "likes_count": 0,
-        "created_at": None
+        "created_at": now
     })
 
     sentiment_label = "Positive" if sentiment_flag == 1 else "Negative"
@@ -103,7 +105,7 @@ async def create_movie_review(
             MERGE (rev:Review {review_id: $review_id})
             SET rev.sentiment  = $sentiment,
                 rev.tmdb_id    = $tmdb_id,
-                rev.created_at = coalesce(rev.created_at, datetime())
+                rev.created_at = coalesce(rev.created_at, $created_at)
             MERGE (rev)-[:ABOUT_MOVIE]->(m)
             MERGE (u)-[:WROTE]->(rev)
             """,
@@ -111,22 +113,33 @@ async def create_movie_review(
             movie_id=review_in.movie_id,
             review_id=next_review_id,
             tmdb_id=movie.tmdb_id,
-            sentiment=sentiment_label
+            sentiment=sentiment_label,
+            created_at=now.isoformat()
         ).consume())
     except Exception:
         pass
 
     asyncio.create_task(update_movie_review_count_bg(review_in.movie_id, mongo_coll))
 
+    # Pull the reviewer's display fields so the new comment can render
+    # immediately in the UI without a second round-trip.
+    def _load_reviewer() -> Optional[Users]:
+        return db.query(Users).filter(Users.id == user["id"]).first()
+
+    reviewer = await asyncio.to_thread(_load_reviewer)
+
     return {
         "message": "Review recorded successfully",
         "review": {
             "review_id": next_review_id,
             "user_id": user["id"],
+            "username": reviewer.username if reviewer else None,
+            "user_avatar": reviewer.profile if reviewer else None,
             "movie_id": review_in.movie_id,
             "review_text": review_in.review_text,
             "sentiment_result": sentiment_flag,
-            "likes_count": 0
+            "likes_count": 0,
+            "created_at": now.isoformat()
         }
     }
 
@@ -235,7 +248,11 @@ async def get_movie_reviews(
     elif filter_type == "negative":
         query["sentiment_result"] = 0
 
-    docs = list(mongo_coll.find(query))
+    # Sort by review_id descending so the newest review is first.
+    # review_id is monotonically increasing (assigned by the create endpoint)
+    # so this gives deterministic, monotonic ordering without relying on
+    # MongoDB's natural insertion order.
+    docs = list(mongo_coll.find(query).sort("review_id", -1))
 
     if not docs:
         return {"movie_id": movie_id, "filter_applied": filter_type, "reviews": []}
@@ -254,6 +271,8 @@ async def get_movie_reviews(
         uid = doc.get("user_id", 0)
         user_info = user_map.get(uid, {"username": "unknown", "user_avatar": "Avatar1.svg"})
         sent_val = doc.get("sentiment_result", 0)
+        raw_created = doc.get("created_at")
+        created_iso = raw_created.isoformat() if raw_created else None
 
         reviews.append({
             "review_id": doc.get("review_id"),
@@ -263,7 +282,8 @@ async def get_movie_reviews(
             "review_text": doc.get("review_text", ""),
             "sentiment_result": sent_val,
             "likes_count": doc.get("likes_count", 0),
-            "sentiment_label": "Positive" if sent_val == 1 else "Negative"
+            "sentiment_label": "Positive" if sent_val == 1 else "Negative",
+            "created_at": created_iso
         })
 
     return {"movie_id": movie_id, "filter_applied": filter_type, "reviews": reviews}

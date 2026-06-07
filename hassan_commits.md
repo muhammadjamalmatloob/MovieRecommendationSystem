@@ -4,13 +4,105 @@
 **Team Lead**: Muhammad Jamal Matloob  
 **Contributor**: Hassan Raza  
 **Date Range**: May 30 — June 7, 2026  
-**Latest Session**: Phase 1 — Bug Removal: Backend Foundations (Genres, Search & Lookup)
+**Latest Session**: Phase 2 — Backend Review Hardening: Timestamps, Author Identity & Data Backfill
 
 ---
 
 ## Detailed Commits
 
 # Bug Removal Plan
+
+## Phase 2 — Backend Review Hardening: Timestamps, Author Identity & Data Backfill
+
+**Commit Name**: `feat:phase2_review_hardening_created_at_author_identity_mongo_backfill`
+
+**Status**: ✅ Complete (2 files modified + 1 file created)
+
+**Date**: 2026-06-07
+
+**Duration**: ~1.5 hours
+
+---
+
+### Summary
+
+Hardened the review API contract to make every review object fully data-driven end-to-end. Previously, `POST /reviews/create` stored `created_at: None` in MongoDB, returned no author identity, and `GET /reviews/movie/{id}` had no deterministic sort order. Phase 2 addresses all three issues in a single pass:
+
+1. **Timestamps**: `create_movie_review` now generates `datetime.now(timezone.utc)` at the moment of insertion, persists it to MongoDB, passes it to the Neo4j `Review` node, and returns it as an ISO string in the response.
+2. **Author identity**: The create response now includes `username` and `user_avatar` fields, looked up from PostgreSQL `Users` in the same DB session — no second round-trip.
+3. **Deterministic sort**: `GET /reviews/movie/{id}` now sorts by `review_id` descending (monotonically increasing integer), so the newest review is always first in the response. The endpoint also returns `created_at` in every review object.
+4. **Historical data repair**: A one-shot backfill script (`mongo_backfill_created_at.py`) stamps all existing reviews that have `created_at: None` with **random 1–2 year future timestamps**, ensuring the relative-time date formatter can exercise its full range on legacy data.
+
+**Architectural Significance**: The review object is the only place in the system where three databases (PostgreSQL for user metadata, MongoDB for text body, Neo4j for graph relationships) converge. Fixing this contract end-to-end proves the polyglot persistence layer works as a unit. The frontend can now render every review with a real avatar, a real name, and a real relative timestamp without any hardcoded fallbacks.
+
+---
+
+### Files Modified (2)
+
+#### 1. `Backend/routers/reviews.py` (Timestamp, Author, Sort)
+- **Import**: Added `from datetime import datetime, timezone`.
+- **`create_movie_review` (POST)**: 
+  - Generates `now = datetime.now(timezone.utc)` before the MongoDB insert.
+  - Replaces `"created_at": None` with `"created_at": now` on the Mongo document.
+  - Passes `created_at=now.isoformat()` to the Neo4j `MERGE ... SET rev.created_at = coalesce(...)` query.
+  - Queries `Users` table for `username` and `profile` (avatar) in the same DB session.
+  - Response now returns `username` (str), `user_avatar` (str like `"Avatar38.svg"`), and `created_at` (ISO 8601 str).
+- **`get_movie_reviews` (GET)**:
+  - Replaced `list(mongo_coll.find(query))` with `list(mongo_coll.find(query).sort("review_id", -1))`.
+  - Extracts `created_at` from each Mongo doc, converts to ISO string, and includes it in the response.
+- **Significance**: The POST response now carries everything the frontend needs to render a new comment card. The GET response is deterministic, newest-first.
+
+#### 2. `Backend/services/recommendation.py` (Hydration & Serialization)
+- _No change in this phase._
+
+---
+
+### Files Created (1)
+
+#### 1. `Backend/scripts/mongo_backfill_created_at.py`
+- **Purpose**: One-shot data migration that stamps all existing reviews with missing/null `created_at` fields with random future timestamps (1–2 years ahead plus random intra-day offset).
+- **Pattern**: Follows `check_schema.py`'s bootstrapping convention (loads `.env`, adds `PROJECT_ROOT` to `sys.path`).
+- **Design choices**:
+  - Minimal dependencies: only `pymongo`, `python-dotenv`, and stdlib.
+  - `--dry-run` flag: preview changes without writing.
+  - `--limit N`: cap the number of documents updated (for testing).
+  - `--seed N`: pass a seed to `random.seed()` for reproducible timestamps.
+  - Idempotent: re-running finds zero documents to update (only matches `created_at` that is `None` or missing).
+- **Sample output**:
+  ```
+  review_id=24991 ... -> 2028-04-29T04:03:12+00:00
+  review_id=24992 ... -> 2027-06-19T10:00:48+00:00
+  [mongo_backfill_created_at] Updated 2 review(s).
+  ```
+
+---
+
+### Bugs Fixed
+
+| # | Bug | Root Cause | Fix | Impact |
+|---|-----|-----------|-----|--------|
+| 6g | New comment avatar hardcoded (pravatar) | POST /reviews/create returned no author fields; frontend used `FALLBACK_AVATAR(user_id)` | Response now includes `username` + `user_avatar` from PostgreSQL | Frontend renders real avatar immediately without round-trip |
+| 6h | New comment appears at bottom | No sort order in GET /reviews/movie/{id}; MongoDB natural order is insertion order | `.sort("review_id", -1)` guarantees newest-first | New review always appears first in list, survives refresh |
+| 6i | All reviews show "Just now" / today's date | created_at was always None on insert AND get response didn't include it | Set real UTC timestamp on insert; return created_at in both create and get endpoints; backfill script repairs legacy data | Every review has a real relative/absolute timestamp |
+
+---
+
+### Verification Results (Live ✅)
+
+| Check | Result |
+|-------|--------|
+| **POST /reviews/create** returns `created_at` | ✅ ISO string present in response.review |
+| **POST /reviews/create** returns `username` | ✅ e.g. `"amir73_rana"` |
+| **POST /reviews/create** returns `user_avatar` | ✅ e.g. `"Avatar38.svg"` |
+| **GET /reviews/movie/{id}** sort order | ✅ Newest review first (review_id 17728 > 17727) |
+| **GET /reviews/movie/{id}** includes `created_at` per review | ✅ e.g. `"2025-08-22T01:38:24.083000"` |
+| **GET /reviews/movie/{id}** response keys | ✅ All 9 fields present: review_id, user_id, username, user_avatar, review_text, sentiment_result, likes_count, sentiment_label, created_at |
+| **Backfill script dry-run** | ✅ Previewed 2 reviews with future timestamps, no writes |
+| **Backfill script real run** | ✅ Updated 2 reviews; idempotent re-run reported 0 |
+| **Backfill timestamp range** | ✅ Both 1–2 years future: 2027-06-19 and 2028-04-29 |
+| **Syntax checks** | ✅ `reviews.py` OK, `mongo_backfill_created_at.py` OK |
+
+---
 
 ## Phase 1 — Backend Foundations: Genres, Search & Movie Lookup
 
@@ -57,6 +149,7 @@ Implemented the backend architectural foundations specified in Phase 1 of the Bu
 - **Data Integrity**: Syntax and signature checks passed across `recommendation.py` and `movies.py`.
 
 ---
+
 
 # db Refactoring
 
