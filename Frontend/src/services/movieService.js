@@ -29,7 +29,7 @@ function mapMovieFromApi(raw) {
     year: m.release_date ? new Date(m.release_date).getFullYear() : 2024,
     duration: m.runtime_minutes ? `${Math.floor(m.runtime_minutes / 60)}h ${m.runtime_minutes % 60}m` : "—",
     rating: m.language || "PG-13",
-    genres: [],
+    genres: Array.isArray(m.genres) ? m.genres : [],
     backdrop: m.poster_url || "https://images.unsplash.com/photo-1536440136628-849c177e76a1?w=1600",
     poster: m.poster_url || "linear-gradient(135deg, #667eea 0%, #764ba2 100%)",
     stars: m.avg_rating ? Math.round(m.avg_rating * 5 * 10) / 10 : 0,
@@ -84,4 +84,46 @@ export async function getMoviesByGenre(genreName) {
 export async function rateMovie(movieId, stars) {
   const res = await api.post(`/movies/${movieId}/rate`, { stars });
   return res.data;
+}
+
+/**
+ * Search the full movie catalog using the backend pipeline:
+ *   Neo4j text match (title / genre / keyword)  ->
+ *   PostgreSQL relational filter (year range, genre membership).
+ *
+ * @param {object}  opts
+ * @param {string=} opts.query   Free-text query (title, genre, or keyword).
+ * @param {string[]=} opts.genres Genre names to include (e.g. ["Drama", "Sci-Fi"]).
+ * @param {string=}  opts.era    One of "All Time" | "2020s" | "2010s".
+ * @param {number=}  opts.limit  Max results (default 40).
+ */
+export async function searchMovies({ query = "", genres = [], era = "All Time", limit = 40 } = {}) {
+  const params = { limit };
+  if (query && query.trim())   params.query = query.trim();
+  if (Array.isArray(genres) && genres.length) params.genres = genres.join(",");
+  if (era && era !== "All Time") {
+    if (era === "2020s") { params.year_from = 2020; params.year_to = 2029; }
+    else if (era === "2010s") { params.year_from = 2010; params.year_to = 2019; }
+  }
+  const res = await api.get("/movies/search", { params });
+  return (res.data || []).map(mapMovieFromApi).filter(Boolean);
+}
+
+/**
+ * Catalog endpoint: returns the full alphabetical list of genre names
+ * from the `genres` table. No auth required.
+ */
+export async function getAllGenres() {
+  const res = await api.get("/movies/genres");
+  return Array.isArray(res.data) ? res.data : [];
+}
+
+/**
+ * Direct movie lookup by id. Returns the same hydrate_movies envelope as
+ * the feed endpoints, unwrapped to a single mapped movie (or null if missing).
+ */
+export async function getMovieById(id) {
+  const res = await api.get(`/movies/${id}`);
+  const arr = Array.isArray(res.data) ? res.data : [];
+  return arr.length ? mapMovieFromApi(arr[0]) : null;
 }

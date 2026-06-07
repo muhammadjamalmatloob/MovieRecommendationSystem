@@ -39,3 +39,15 @@ export async function getFriendSuggestions() {
   const res = await api.get("/users/suggestions");
   return res.data || [];
 }
+
+/**
+ * Global user search by username or display name.
+ * Used by the Friends page "Find people" tab to discover users
+ * that are not yet in the current user's friend list.
+ */
+export async function searchUsers(query) {
+  const cleaned = String(query || "").trim();
+  if (!cleaned) return [];
+  const res = await api.get("/users/search", { params: { query: cleaned } });
+  return Array.isArray(res.data) ? res.data : [];
+}

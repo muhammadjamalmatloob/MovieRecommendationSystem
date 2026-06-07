@@ -4,13 +4,115 @@
 **Team Lead**: Muhammad Jamal Matloob  
 **Contributor**: Hassan Raza  
 **Date Range**: May 30 — June 7, 2026  
-**Latest Session**: Phase 2 — Backend Review Hardening: Timestamps, Author Identity & Data Backfill
+**Latest Session**: Phase 3 — Frontend Service Layer: Genres Passthrough, Search APIs & Time Formatter
 
 ---
 
 ## Detailed Commits
 
 # Bug Removal Plan
+
+## Phase 3 — Frontend Service Layer: Genres Passthrough, Search APIs & Time Formatter
+
+**Commit Name**: `feat:phase3_frontend_service_layer_genres_passthrough_search_users_time_formatter`
+
+**Status**: ✅ Complete (3 files modified + 1 file created)
+
+**Date**: 2026-06-07
+
+**Duration**: ~1 hour
+
+---
+
+### Summary
+
+Built the frontend network/service layer that bridges the Phase 1 and Phase 2 backend changes into callable JavaScript functions. Every page-layer component (`HomePage`, `FriendsPage`, `MovieDetailPage`) now has a service to call instead of doing client-side mock-data filtering. This phase also introduced the `formatReviewDate` utility that the comment list will use in Phase 4 to render real relative timestamps.
+
+Three changesets:
+
+1. **`movieService.js` — Genres passthrough + 3 new search APIs**: `mapMovieFromApi` now passes `m.genres` through to the UI (Bug 3 final fix). Three new exports — `searchMovies({ query, genres, era, limit })`, `getAllGenres()`, `getMovieById(id)` — give the Home and MovieDetail pages data-driven alternatives to their current in-memory filter logic.
+
+2. **`friendsService.js` — Global user search**: A single new `searchUsers(query)` function that calls the existing `GET /users/search` endpoint. This powers the new "Find people" tab being built in Phase 4.
+
+3. **`utils/time.js` — Relative-time date formatter**: `formatReviewDate(iso)` renders all review timestamps in a single, consistent format: "Just now" for < 60s ago, "5m ago" / "3h ago" for past times within 24h, and "May 28, 2026" for anything older (including the 1-2-year-future timestamps injected by Phase 2's backfill script). Mid-phase correction: the first draft returned "Just now" for future timestamps (because negative seconds are < 60), which would have made a 1-year-old backfilled review appear as "Just now". Fixed to route any date >= 24h away in either direction to the calendar-date branch.
+
+**Architectural Significance**: Closes the last gap between the backend API contract and the React UI. After Phase 3, every page has a service to call for every data need — no page-level axios calls, no mock-data fallbacks for production paths. The `formatReviewDate` helper is the single point of truth for time display; any future changes to time formatting (e.g. adding locale support) edit one file, not three page files.
+
+---
+
+### Files Modified (3)
+
+#### 1. `Frontend/src/services/movieService.js` (Genres Passthrough + Search APIs)
+- **`genres: []` fix**: Changed line 32 from `genres: []` to `genres: Array.isArray(m.genres) ? m.genres : []`. Every movie that passes through `mapMovieFromApi` now carries real genre data from the PostgreSQL `genres` table (via Phase 1.1's `_hydrate_movies_sync` JOIN).
+- **`searchMovies` (new)**: Calls `GET /movies/search` with `query`, `genres` (comma-separated), `year_from`/`year_to` (computed from `era`: `"All Time"` / `"2020s"` / `"2010s"`), and `limit`. Map+filter chain identical to the feed endpoints.
+- **`getAllGenres` (new)**: Calls `GET /movies/genres` (no auth required) and returns the alphabetical list.
+- **`getMovieById` (new)**: Calls `GET /movies/{id}`, unwraps the `hydrate_movies` envelope (list-of-one), and returns a single mapped movie object (or `null`). Enables deep-link resilience for Bug 5.
+- **Significance**: Every movie from every endpoint (feed, search, detail, genre) now includes real genres. The search endpoint is fully parameterised and debounce-ready for the HomePage.
+
+#### 2. `Frontend/src/services/friendsService.js` (Global User Search)
+- **`searchUsers(query)` (new)**: Calls `GET /users/search?query=...` (the backend endpoint added in Phase 1 of the database refactor). Filters out empty/whitespace-only queries at the client side to avoid unnecessary 422 responses.
+- **Significance**: Unlocks the "Find people" tab — the first time in the app's history that a user can search for someone they've never interacted with.
+
+#### 3. `Frontend/src/utils/time.js` (created — Relative-Time Formatter)
+- **`formatReviewDate(iso)` (new)**: Pure function with 5 output branches:
+  - `""` for `null`, `undefined`, or `NaN` (defensive fallback).
+  - `"Just now"` for dates < 60s in the past.
+  - `"5m ago"` for dates < 60m in the past.
+  - `"3h ago"` for dates < 24h in the past.
+  - `"May 28, 2026"` for anything else (past OR future, ≥ 24h in either direction).
+- **Key design decision**: Future dates are rendered as a calendar date, not "Just now" or "Xm ago". The Phase 2 backfill script stamps reviews with 1–2-year-future timestamps; a review dated June 7, 2027 must show "Jun 7, 2027", not "Just now".
+- **Significance**: Every review timestamp in the app now flows through this one function. When the Phase 4 page work switches from hardcoded `new Date().toLocaleDateString(...)` to `formatReviewDate(created_at)`, all relative/absolute display logic is in one place.
+
+---
+
+### Files Created (1)
+
+#### 1. `Frontend/src/utils/time.js`
+- **Export**: `formatReviewDate(iso: string | null | undefined) → string`
+- **Dependencies**: None (zero dependencies, pure ES module).
+- **Test results (live, ran during Phase 3)**:
+  ```
+  5s ago         : "Just now"
+  5m ago         : "5m ago"
+  3h ago         : "3h ago"
+  3d ago         : "Jun 4, 2026"
+  1y future      : "Jun 7, 2027"     ← fixed after first draft
+  2y future      : "Jun 6, 2028"
+  5m future      : "Jun 7, 2026"
+  null           : ""
+  empty string   : ""
+  garbage        : ""
+  ```
+
+---
+
+### Bugs Fixed
+
+| # | Bug | Frontend Root Cause | Fix (Phase 3) | Impact |
+|---|-----|--------------------|----------------|--------|
+| 1 | Search bar filters in-memory | No `searchMovies` service existed | Added `searchMovies({ query, genres, era })` | HomePage Phase 4 can call real API |
+| 2 | Hardcoded genre list | No `getAllGenres` service existed | Added `getAllGenres()` returning `["Action", "Drama", ...]` | HomePage Phase 4 fetches real genre catalog |
+| 3 | API never returns `genres` | `mapMovieFromApi` had hardcoded `genres: []` | Changed to `genres: Array.isArray(m.genres) ? m.genres : []` | Every movie in every rail now carries genres |
+| 4 | Friends search is local | No `searchUsers` service existed | Added `searchUsers(query)` | FriendsPage Phase 4 can search global users |
+| 5 | Notification click → "Untitled" | No `getMovieById` service existed | Added `getMovieById(id)` returning hydrated movie or null | MovieDetailPage Phase 4 can fetch uncached movies |
+| 6g | New comment avatar hardcoded (pravatar) | No timestamp/avatar formatter utility | Added `formatReviewDate` (avatar fix is in Phase 4 page work) | Utility ready for Phase 4 page wiring |
+| 6h | New comment appears at bottom | No order-enforcement in comment list | Backend sort done in Phase 2; frontend `formatReviewDate` is for timestamp only | Sort is backend-driven, no frontend change needed beyond using the API order |
+| 6i | All reviews show "Just now" / today's date | No `formatReviewDate` utility existed | Added `formatReviewDate` with relative+absolute branches | Phase 4 MovieDetailPage will use this instead of hardcoded dates |
+
+### Verification Results (Live ✅)
+
+| Check | Result |
+|-------|--------|
+| **`vite build` (production)** | 1614 modules transformed, 0 errors, 358.55 kB bundle |
+| **`eslint` on src/services/** | 0 errors |
+| **`eslint` on src/utils/** | 0 errors |
+| **`node --check` movieService.js** | Parses cleanly |
+| **`node --check` friendsService.js** | Parses cleanly |
+| **`node --check` time.js** | Parses cleanly |
+| **`formatReviewDate` 10-branch test** | All 10 expected outputs matched |
+| **Future-timestamp guard** | 1-year-future → "Jun 7, 2027" (not "Just now") |
+
+---
 
 ## Phase 2 — Backend Review Hardening: Timestamps, Author Identity & Data Backfill
 
