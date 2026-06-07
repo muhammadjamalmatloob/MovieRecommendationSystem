@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 from neo4j import Session as Neo4jSession
 import asyncio
 import re
+from datetime import date
 
 from routers.auth import get_current_user
 from database.neo4j_database import get_neo4j_session
@@ -141,70 +142,84 @@ async def search_movies(
     limit: int = 40
 ):
     """
-    Three-step search pipeline:
-      A. Neo4j (text): if `query` is provided, find candidate movie_ids by
-         matching title/genre/keyword via case-insensitive regex.
-      B. PostgreSQL (filter): narrow candidates by year range and/or genre
-         membership. If `query` was empty, start from every movie.
-      C. Hydration: pass filtered ids into hydrate_movies for the standard
-         envelope shape (now including real genres from Phase 1.1).
-
-    IMPORTANT: This route MUST be declared BEFORE the `/{movie_id}` int-capture
-    route. FastAPI matches in declaration order; if the int-capture route
-    registers first, it will try to convert the literal "search" to int and
-    return 422 Unprocessable Content.
+    Hardened search pipeline: Explicitly prevents fallback database leaking 
+    when text search filters yield zero graph intersections.
     """
-    from datetime import date
     has_text = bool(query and query.strip())
     genre_list = [g.strip() for g in (genres or "").split(",") if g.strip()]
 
     candidate_ids: List[int] = []
 
+    # 1. GRAPH ACCELERATION STAGE
     if has_text:
         cypher = """
         MATCH (m:Movie)
-        OPTIONAL MATCH (m)-[:HAS_GENRE]->(g:Genre)
-        OPTIONAL MATCH (m)-[:HAS_KEYWORD]->(k:Keyword)
         WHERE m.title =~ $regex
-           OR g.name =~ $regex
-           OR k.name =~ $regex
+        WITH m
+            OPTIONAL MATCH (m)-[:HAS_GENRE]->(g:Genre)
+            OPTIONAL MATCH (m)-[:HAS_KEYWORD]->(k:Keyword)
+        WITH m, 
+            collect(DISTINCT g.name) AS genre_names,
+            collect(DISTINCT k.name) AS keyword_names
+        WHERE m.title =~ $regex
+            OR ANY(gn IN genre_names WHERE gn =~ $regex)
+            OR ANY(kn IN keyword_names WHERE kn =~ $regex)
         RETURN DISTINCT m.id AS movie_id
-        LIMIT 60
+        LIMIT 300
         """
+        # Escaping query syntax explicitly to handle punctuation entries cleanly
         regex_pattern = f"(?i).*{re.escape(query.strip())}.*"
+        
         try:
-            records = await _neo4j(lambda: list(neo4j_db.run(cypher, regex=regex_pattern)))
+            # Running clean thread assignment for synchronous driver configurations
+            loop = asyncio.get_event_loop()
+            records = await loop.run_in_executor(
+                None, 
+                lambda: list(neo4j_db.run(cypher, regex=regex_pattern))
+            )
+            candidate_ids = [r["movie_id"] for r in records if r.get("movie_id") is not None]
         except Exception as e:
-            raise HTTPException(status_code=503, detail=f"Neo4j search failed: {e}")
-        candidate_ids = [r["movie_id"] for r in records if r.get("movie_id") is not None]
+            # Terminal log warning for deep diagnostic checking
+            print(f"❌ [SEARCH ERROR] Neo4j routing failed: {e}")
+            raise HTTPException(status_code=503, detail=f"Graph database query exception: {e}")
 
-        # If user typed text but nothing matched in the graph, return empty
-        # (don't fall through to global scan — that would ignore the text intent).
+        # 🚨 THE CRITICAL FLOW GUARD: If the user explicitly typed a keyword search 
+        # but nothing matched in Neo4j, stop immediately. Do not fall through to a database scan.
         if not candidate_ids:
+            print(f"🔍 [SEARCH DEBUG] No graph nodes matched query text: '{query.strip()}'")
             return []
 
-    # Create our own session inside the worker thread. Using the request-scoped
-    # `db` dependency inside `asyncio.to_thread` is unsafe because the session
-    # is not thread-safe — concurrent requests can stomp on each other.
+    # 2. POSTGRESQL FILTER STAGE
     def _filter_ids():
         from database.pgsql_database import SessionLocal as _SessionLocal
         sess = _SessionLocal()
         try:
             q = sess.query(Movies.id)
-            if candidate_ids:
+            
+            # If text search ran, force the query to strictly match those specific IDs
+            if has_text:
                 q = q.filter(Movies.id.in_(candidate_ids))
+            elif not genre_list and year_from is None and year_to is None:
+                # Security boundary: If no text, no genres, and no years are specified, 
+                # don't return everything. Return empty to protect engine serialization.
+                return []
+
+            # Additional conditional field matching
             if year_from is not None:
                 q = q.filter(Movies.release_date >= date(year_from, 1, 1))
             if year_to is not None:
                 q = q.filter(Movies.release_date <= date(year_to, 12, 31))
+            
             if genre_list:
                 q = (
                     q.join(MovieGenres, MovieGenres.movie_id == Movies.id)
-                     .join(Genres,        Genres.id == MovieGenres.genre_id)
+                     .join(Genres,       Genres.id == MovieGenres.genre_id)
                      .filter(Genres.name.in_(genre_list))
                      .distinct()
                 )
-            q = q.order_by(Movies.id.asc()).limit(limit)
+            
+            # Fetch slice
+            q = q.limit(limit)
             return [row.id for row in q.all()]
         finally:
             sess.close()
@@ -214,7 +229,15 @@ async def search_movies(
     if not filtered_ids:
         return []
 
-    return await hydrate_movies([{"movie_id": mid, "score": 0} for mid in filtered_ids])
+    # 3. HYDRATION AND DELIVERY STAGE
+    payload = [{"movie_id": mid} for mid in filtered_ids]
+    
+    print(f"🚀 [SEARCH SUCCESS] Hydrating {len(payload)} matching records for target query: '{query}'")
+    
+    # Clean check for async/sync invocation matching your service architecture
+    if asyncio.iscoroutinefunction(hydrate_movies):
+        return await hydrate_movies(payload)
+    return hydrate_movies(payload)
 
 
 @router.get("/{movie_id}", response_model=List[dict], status_code=status.HTTP_200_OK)
