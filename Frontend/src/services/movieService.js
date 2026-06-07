@@ -101,10 +101,7 @@ export async function searchMovies({ query = "", genres = [], era = "All Time", 
   const params = { limit };
   if (query && query.trim())   params.query = query.trim();
   if (Array.isArray(genres) && genres.length) params.genres = genres.join(",");
-  if (era && era !== "All Time") {
-    if (era === "2020s") { params.year_from = 2020; params.year_to = 2029; }
-    else if (era === "2010s") { params.year_from = 2010; params.year_to = 2019; }
-  }
+  Object.assign(params, eraToYearParams(era));
   const res = await api.get("/movies/search", { params });
   return (res.data || []).map(mapMovieFromApi).filter(Boolean);
 }
@@ -126,4 +123,58 @@ export async function getMovieById(id) {
   const res = await api.get(`/movies/${id}`);
   const arr = Array.isArray(res.data) ? res.data : [];
   return arr.length ? mapMovieFromApi(arr[0]) : null;
+}
+
+/**
+ * Returns the catalogue's year range and the list of decades that
+ * contain at least one movie. The frontend uses this to render the
+ * Release Era filter buttons dynamically so they always reflect
+ * the actual data, not a hardcoded list that can drift.
+ *
+ * @returns {Promise<{min_year: number, max_year: number, decades: string[]}>}
+ *          Returns {min_year: 1990, max_year: 2024, decades: ["2020s", "2010s", "2000s"]}
+ *          on a real catalogue; returns null if the API is unreachable.
+ */
+export async function getYearRange() {
+  try {
+    const res = await api.get("/movies/year-range", { timeout: 5000 });
+    if (res.data && typeof res.data.min_year === "number" && Array.isArray(res.data.decades)) {
+      return res.data;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Era-label -> [year_from, year_to] dictionary. Kept in the service
+ * (not the page) so any other page that needs to translate an era
+ * into a year range can reuse it. Decades covered by the dictionary
+ * are intentionally generic so a 2090s UI wouldn't break the math;
+ * the actual visible options come from the backend's `decades` array.
+ */
+export const ERA_TO_YEARS = {
+  "All Time": null,
+  "2020s": [2020, 2029],
+  "2010s": [2010, 2019],
+  "2000s": [2000, 2009],
+  "1990s": [1990, 1999],
+  "1980s": [1980, 1989],
+  "1970s": [1970, 1979],
+  "1960s": [1960, 1969],
+  "1950s": [1950, 1959],
+  "1940s": [1940, 1949],
+  "1930s": [1930, 1939],
+  "1920s": [1920, 1929],
+};
+
+/**
+ * Translate an era label into {year_from, year_to} for the search API.
+ * Returns an empty object for "All Time" or any unknown label.
+ */
+export function eraToYearParams(era) {
+  if (!era || era === "All Time" || !ERA_TO_YEARS[era]) return {};
+  const [yFrom, yTo] = ERA_TO_YEARS[era];
+  return { year_from: yFrom, year_to: yTo };
 }

@@ -374,5 +374,9 @@ async def search_users(
         return []
 
     # Hydrate profile items via the structural user hydration method from services.recommendation
-    hydrated_users = hydrate_users(raw_user_results)
+    # NOTE: `hydrate_users` is an `async def` function; must be awaited.
+    # The previous version called it without `await` and returned a coroutine
+    # object, which FastAPI then tried to serialize as JSON and raised
+    # ResponseValidationError 500.
+    hydrated_users = await hydrate_users(raw_user_results)
     return hydrated_users

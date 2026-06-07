@@ -87,6 +87,136 @@ async def list_all_genres(db: db_dependency):
     return await asyncio.to_thread(_q)
 
 
+@router.get("/year-range", status_code=status.HTTP_200_OK)
+async def get_year_range(db: db_dependency):
+    """
+    Returns the inclusive [min_year, max_year] of release dates in the
+    catalogue, plus an array of decade labels ("1990s", "2000s", ...) for
+    every decade that contains at least one movie. The frontend uses this
+    to render the Release Era filter buttons dynamically instead of
+    hardcoding a list that may drift away from the actual data.
+
+    Response shape:
+        {
+            "min_year": 1990,
+            "max_year": 2024,
+            "decades": ["2020s", "2010s", "2000s", "1990s"]
+        }
+    """
+    from sqlalchemy import func
+    def _q():
+        # MIN/MAX on release_date returns NULL if the table is empty;
+        # guard with COALESCE so the endpoint always returns a valid shape.
+        row = db.query(
+            func.coalesce(func.min(func.extract("year", Movies.release_date)), 1990).label("min_y"),
+            func.coalesce(func.max(func.extract("year", Movies.release_date)), 2024).label("max_y"),
+        ).filter(Movies.release_date.isnot(None)).first()
+        if not row or row.min_y is None or row.max_y is None:
+            return {"min_year": 1990, "max_year": 2024, "decades": []}
+        min_y = int(row.min_y)
+        max_y = int(row.max_y)
+        # Round down to start of decade; round max up to end of decade so the
+        # current decade is always present.
+        min_decade = (min_y // 10) * 10
+        max_decade = (max_y // 10) * 10
+        decades = []
+        for d in range(max_decade, min_decade - 1, -10):
+            decades.append(f"{d}s")
+        return {"min_year": min_y, "max_year": max_y, "decades": decades}
+    return await asyncio.to_thread(_q)
+
+
+async def _neo4j(fn, timeout: float = 3.0):
+    loop = asyncio.get_event_loop()
+    return await asyncio.wait_for(loop.run_in_executor(None, fn), timeout=timeout)
+
+
+@router.get("/search", response_model=List[dict], status_code=status.HTTP_200_OK)
+async def search_movies(
+    query: str | None = Query(None, description="Search term for title, genre, or keyword"),
+    genres: str | None = Query(None, description="Comma-separated genre names (e.g. 'Drama,Sci-Fi')"),
+    year_from: int | None = Query(None, ge=1900, le=2100),
+    year_to:   int | None = Query(None, ge=1900, le=2100),
+    neo4j_db: neo4j_dependency = None,
+    limit: int = 40
+):
+    """
+    Three-step search pipeline:
+      A. Neo4j (text): if `query` is provided, find candidate movie_ids by
+         matching title/genre/keyword via case-insensitive regex.
+      B. PostgreSQL (filter): narrow candidates by year range and/or genre
+         membership. If `query` was empty, start from every movie.
+      C. Hydration: pass filtered ids into hydrate_movies for the standard
+         envelope shape (now including real genres from Phase 1.1).
+
+    IMPORTANT: This route MUST be declared BEFORE the `/{movie_id}` int-capture
+    route. FastAPI matches in declaration order; if the int-capture route
+    registers first, it will try to convert the literal "search" to int and
+    return 422 Unprocessable Content.
+    """
+    from datetime import date
+    has_text = bool(query and query.strip())
+    genre_list = [g.strip() for g in (genres or "").split(",") if g.strip()]
+
+    candidate_ids: List[int] = []
+
+    if has_text:
+        cypher = """
+        MATCH (m:Movie)
+        OPTIONAL MATCH (m)-[:HAS_GENRE]->(g:Genre)
+        OPTIONAL MATCH (m)-[:HAS_KEYWORD]->(k:Keyword)
+        WHERE m.title =~ $regex
+           OR g.name =~ $regex
+           OR k.name =~ $regex
+        RETURN DISTINCT m.id AS movie_id
+        LIMIT 60
+        """
+        regex_pattern = f"(?i).*{re.escape(query.strip())}.*"
+        try:
+            records = await _neo4j(lambda: list(neo4j_db.run(cypher, regex=regex_pattern)))
+        except Exception as e:
+            raise HTTPException(status_code=503, detail=f"Neo4j search failed: {e}")
+        candidate_ids = [r["movie_id"] for r in records if r.get("movie_id") is not None]
+
+        # If user typed text but nothing matched in the graph, return empty
+        # (don't fall through to global scan — that would ignore the text intent).
+        if not candidate_ids:
+            return []
+
+    # Create our own session inside the worker thread. Using the request-scoped
+    # `db` dependency inside `asyncio.to_thread` is unsafe because the session
+    # is not thread-safe — concurrent requests can stomp on each other.
+    def _filter_ids():
+        from database.pgsql_database import SessionLocal as _SessionLocal
+        sess = _SessionLocal()
+        try:
+            q = sess.query(Movies.id)
+            if candidate_ids:
+                q = q.filter(Movies.id.in_(candidate_ids))
+            if year_from is not None:
+                q = q.filter(Movies.release_date >= date(year_from, 1, 1))
+            if year_to is not None:
+                q = q.filter(Movies.release_date <= date(year_to, 12, 31))
+            if genre_list:
+                q = (
+                    q.join(MovieGenres, MovieGenres.movie_id == Movies.id)
+                     .join(Genres,        Genres.id == MovieGenres.genre_id)
+                     .filter(Genres.name.in_(genre_list))
+                     .distinct()
+                )
+            q = q.order_by(Movies.id.asc()).limit(limit)
+            return [row.id for row in q.all()]
+        finally:
+            sess.close()
+
+    filtered_ids = await asyncio.to_thread(_filter_ids)
+
+    if not filtered_ids:
+        return []
+
+    return await hydrate_movies([{"movie_id": mid, "score": 0} for mid in filtered_ids])
+
+
 @router.get("/{movie_id}", response_model=List[dict], status_code=status.HTTP_200_OK)
 async def get_movie_by_id(
     movie_id: int,
@@ -156,82 +286,3 @@ async def rate_movie(
         "ratings_count": movie.ratings_count
     }
 
-async def _neo4j(fn, timeout: float = 3.0):
-    loop = asyncio.get_event_loop()
-    return await asyncio.wait_for(loop.run_in_executor(None, fn), timeout=timeout)
-
-@router.get("/search", response_model=List[dict], status_code=status.HTTP_200_OK)
-async def search_movies(
-    query: str | None = Query(None, description="Search term for title, genre, or keyword"),
-    genres: str | None = Query(None, description="Comma-separated genre names (e.g. 'Drama,Sci-Fi')"),
-    year_from: int | None = Query(None, ge=1900, le=2100),
-    year_to:   int | None = Query(None, ge=1900, le=2100),
-    neo4j_db: neo4j_dependency = None,
-    limit: int = 40
-):
-    """
-    Three-step search pipeline:
-      A. Neo4j (text): if `query` is provided, find candidate movie_ids by
-         matching title/genre/keyword via case-insensitive regex.
-      B. PostgreSQL (filter): narrow candidates by year range and/or genre
-         membership. If `query` was empty, start from every movie.
-      C. Hydration: pass filtered ids into hydrate_movies for the standard
-         envelope shape (now including real genres from Phase 1.1).
-    """
-    has_text = bool(query and query.strip())
-    genre_list = [g.strip() for g in (genres or "").split(",") if g.strip()]
-
-    candidate_ids: List[int] = []
-
-    if has_text:
-        cypher = """
-        MATCH (m:Movie)
-        OPTIONAL MATCH (m)-[:HAS_GENRE]->(g:Genre)
-        OPTIONAL MATCH (m)-[:HAS_KEYWORD]->(k:Keyword)
-        WHERE m.title =~ $regex
-           OR g.name =~ $regex
-           OR k.name =~ $regex
-        RETURN DISTINCT m.id AS movie_id
-        LIMIT 60
-        """
-        regex_pattern = f"(?i).*{re.escape(query.strip())}.*"
-        try:
-            records = await _neo4j(lambda: list(neo4j_db.run(cypher, regex=regex_pattern)))
-        except Exception as e:
-            raise HTTPException(status_code=503, detail=f"Neo4j search failed: {e}")
-        candidate_ids = [r["movie_id"] for r in records if r.get("movie_id") is not None]
-
-        # If user typed text but nothing matched in the graph, return empty
-        # (don't fall through to global scan — that would ignore the text intent).
-        if not candidate_ids:
-            return []
-
-    def _filter_ids():
-        from datetime import date
-        q = db.query(Movies.id)
-        if candidate_ids:
-            q = q.filter(Movies.id.in_(candidate_ids))
-        if year_from is not None:
-            q = q.filter(Movies.release_date >= date(year_from, 1, 1))
-        if year_to is not None:
-            q = q.filter(Movies.release_date <= date(year_to, 12, 31))
-        if genre_list:
-            q = (
-                q.join(MovieGenres, MovieGenres.movie_id == Movies.id)
-                 .join(Genres,        Genres.id == MovieGenres.genre_id)
-                 .filter(Genres.name.in_(genre_list))
-                 .distinct()
-            )
-        q = q.order_by(Movies.id.asc()).limit(limit)
-        return [row.id for row in q.all()]
-
-    db = SessionLocal()
-    try:
-        filtered_ids = await asyncio.to_thread(_filter_ids)
-    finally:
-        db.close()
-
-    if not filtered_ids:
-        return []
-
-    return await hydrate_movies([{"movie_id": mid, "score": 0} for mid in filtered_ids])

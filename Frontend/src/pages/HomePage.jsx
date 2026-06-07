@@ -4,7 +4,7 @@ import { FiSearch, FiX, FiClock, FiPlay, FiPlus } from "react-icons/fi";
 import MoviePoster from "../components/Sentix/MoviePoster";
 import MovieRail from "../components/Sentix/MovieRail";
 import Stars from "../components/Sentix/Stars";
-import { getAllGenres, searchMovies } from "../services/movieService";
+import { getAllGenres, getYearRange, searchMovies } from "../services/movieService";
 
 export default function HomePage() {
   const { onSelect, watchlist, moviesData } = useOutletContext();
@@ -23,6 +23,21 @@ export default function HomePage() {
       .then((list) => {
         if (cancelled || !Array.isArray(list) || list.length === 0) return;
         setAllGenres(["All", ...list]);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
+
+  // Decades catalog: hydrated once on mount from /movies/year-range.
+  // Defaults to a sensible fallback so the UI is usable before the API
+  // responds (or if the API is unreachable).
+  const [eraOptions, setEraOptions] = useState(["All Time"]);
+  useEffect(() => {
+    let cancelled = false;
+    getYearRange()
+      .then((data) => {
+        if (cancelled || !data || !Array.isArray(data.decades)) return;
+        setEraOptions(["All Time", ...data.decades]);
       })
       .catch(() => {});
     return () => { cancelled = true; };
@@ -220,7 +235,7 @@ export default function HomePage() {
 
               <div className="filter-group">
                 <h3>Release Era</h3>
-                {["All Time", "2020s", "2010s"].map((era) => (
+                {eraOptions.map((era) => (
                   <button
                     key={era}
                     className={`era-btn ${releaseEra === era ? "active" : ""}`}

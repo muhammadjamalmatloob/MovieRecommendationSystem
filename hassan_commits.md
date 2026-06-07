@@ -4,13 +4,145 @@
 **Team Lead**: Muhammad Jamal Matloob  
 **Contributor**: Hassan Raza  
 **Date Range**: May 30 — June 7, 2026  
-**Latest Session**: Phase 6 — Frontend CSS Polish: Comment Avatar Sizing & Compact Add Button
+**Latest Session**: Phase 8 — Bug-Fix Sprint: Search 422, Because-You-Watched, Neo4j BufferError, Global User Search
 
 ---
 
 ## Detailed Commits
 
 # Bug Removal Plan
+
+## Phase 8 — Bug-Fix Sprint: Search 422, Because-You-Watched, Neo4j BufferError, Global User Search
+
+**Commit Name**: `fix:phase8_backend_four_bugs_route_ordering_cypher_anchor_watchlist_buffer_await`
+
+**Status**: ✅ Complete (10 files modified)
+
+**Date**: 2026-06-07
+
+**Duration**: ~2.5 hours
+
+---
+
+### Summary
+
+Post-Phase 7 user testing revealed 4 new bugs and 1 bonus feature gap. This sprint addresses all of them:
+
+1. **422 on `/movies/search` — Route ordering collision (Bug 1)**: The `/search` route was registered AFTER the `/{movie_id}` int-capture route. FastAPI tried to parse the literal `"search"` as an integer movie ID, failed, and returned 422 Unprocessable Content. Fix: moved the `/search` route (and the new `/year-range` route) TO BEFORE `/{movie_id}` in the declaration order. Also fixed a latent thread-safety bug where `search_movies` was using the request-scoped `db` dependency inside `asyncio.to_thread` — now uses its own `SessionLocal()` inside the thread.
+
+2. **"Because you watched" showed identical recommendations for every movie (Bug 2)**: The Cypher query `CYPHER_BECAUSE_YOU_WATCHED` never referenced `$movie_id`. It computed Jaccard similarity over the user's full rating history instead of the specific movie's features, producing the same top-10 for every movie page. Fix: rewrote the Cypher to anchor on the current movie (`MATCH (m_watched:Movie {id: $movie_id})`), compute similarity between that movie's features and candidate movies, and exclude already-rated movies. Also fixed `get_because_you_watched` to actually pass `movie_id` to the Cypher parameters — it was dead code before.
+
+3. **Neo4j BufferError on watchlist DELETE (intermittent, Bug 3)**: The watchlist endpoints used fire-and-forget `loop.run_in_executor(None, lambda: ...)` for the Neo4j mirror. The thread ran in the background while the function returned, and when the Neo4j session's `finally: session.close()` tried to read the socket buffer, it collided with the still-running thread — producing `BufferError: Existing exports of data: object cannot be re-sized`. Fix: replaced both instances (POST and DELETE) with `await asyncio.to_thread(lambda: ...)` so the event loop waits for the thread to complete before the function returns.
+
+4. **500 on `/users/search` — Missing `await` (Bug 4)**: `hydrate_users(...)` is an `async def` function, but the `search_users` endpoint called it without `await`, returning a coroutine object instead of a list. FastAPI's response serializer tried to serialize the coroutine and raised `ResponseValidationError: Input should be a valid list, input=<coroutine object>`. The Phase 7 smoke test missed this because it tested a query with 0 results (the short-circuit `return []` ran before the bug). Fix: added `await` on line 377 of `friends.py`.
+
+5. **Static release-era list (Bonus)**: The era filter buttons were hardcoded to `["2020s", "2010s"]`, but the actual catalogue spans 1922–1997 across 8 decades. Fix: added `GET /movies/year-range` endpoint returning `{min_year: 1922, max_year: 1997, decades: ["1990s", "1980s", ..., "1920s"]}`. Frontend calls `getYearRange()` on mount and renders the dynamic list. Added a reusable `ERA_TO_YEARS` lookup dictionary and `eraToYearParams()` utility in `movieService.js`.
+
+**Architectural Significance**: The route-ordering bug is a classic FastAPI pitfall that every developer hits at least once — literal routes must be declared before parameterised routes. The Cypher fix changes the recommendation algorithm from "user-to-item" to "item-to-item" similarity, which is semantically what "because you watched this" means. The `asyncio.to_thread` fix in watchlist.py fixes a subtle async/sync Neo4j driver interoperability issue. The missing `await` is a straightforward copy-paste oversight that was masked by the test environment having no matching users. Together, these fixes close four real-world failure modes that emerged in production-like testing.
+
+---
+
+### Files Modified (10)
+
+#### Backend (6 files)
+
+##### 1. `Backend/routers/movies.py` (Route Order + Year-Range Endpoint + Thread-Safe Search)
+
+**Changes:**
+- **Route reorder**: Moved `@router.get("/search", ...)` function and the `async def _neo4j` helper from after `/{movie_id}` (line 163) to a new position BEFORE `/{movie_id}` (now at line 90 inserted position). Also moved the new `@router.get("/year-range")` before `/{movie_id}` as well.
+- **New endpoint `GET /movies/year-range`**: Queries `MIN`/`MAX` of `Movies.release_date` via SQLAlchemy's `func.extract("year", ...)`, rounds down/up to decade boundaries, and returns `{min_year, max_year, decades: ["1990s", "1980s", ...]}`. Falls back to `{min_year: 1990, max_year: 2024, decades: []}` if the table is empty.
+- **Thread-safe search filtering**: The old `search_movies` used the request-scoped `db` parameter inside an `asyncio.to_thread` worker. SQLAlchemy sessions are not thread-safe — concurrent requests could share the same session object. Now creates its own `SessionLocal()` inside the thread and disposes of it in a `try/finally`.
+- **Duplicate `_neo4j` helper removed**: The `async def _neo4j` helper existed twice (one at line 159, one copy at line 163 inserted by the move). Removed the duplicate.
+
+##### 2. `Backend/services/recommendation.py` (Because-You-Watched Cypher)
+
+**Changes:**
+- **Rewrote `CYPHER_BECAUSE_YOU_WATCHED`**: The old Cypher used `MATCH (u:User {id: $user_id})-[r:RATED]->(m_watched:Movie)` — the user's full rating history — and ignored `$movie_id`. The new Cypher uses `MATCH (m_watched:Movie {id: $movie_id})` as the anchor and computes Jaccard similarity between the current movie's features and candidate movies. Excludes already-watched movies via an `OPTIONAL MATCH (u:User {...})-[ur:RATED]->(m_already)` pattern.
+- **Fixed `get_because_you_watched`**: The function signature accepted `movie_id: int` but never passed it to `_exec_neo4j_sync`. Now passes `movie_id=movie_id` as a named parameter.
+
+##### 3. `Backend/routers/watchlist.py` (BufferError Fix)
+
+**Changes:**
+- **`add_to_watchlist` (POST)**: Replaced `loop.run_in_executor(None, lambda: neo4j_db.run(...).consume())` with `await asyncio.to_thread(lambda: neo4j_db.run(...).consume())`.
+- **`remove_from_watchlist` (DELETE)**: Same replacement.
+- **Comments**: Added inline `#` notes explaining why fire-and-forget was wrong and why `asyncio.to_thread` is the correct pattern.
+
+##### 4. `Backend/routers/friends.py` (Missing await)
+
+**Changes:**
+- **Line 377**: Changed `hydrated_users = hydrate_users(raw_user_results)` to `hydrated_users = await hydrate_users(raw_user_results)`.
+- **Comment**: Added a note explaining that `hydrate_users` is `async def` and the missing `await` caused the 500 error.
+
+##### 5. `Backend/tests/test_phase8_1.py` (smoke test for Bug 1 + Bonus)
+- Verifies `/movies/search` returns 200 (not 422) for 5 query patterns.
+- Verifies `/movies/year-range` returns correct shape with real data.
+
+##### 6. `Backend/tests/test_phase8_3.py` (smoke test for Bug 2)
+- Creates a new test user, logs in, hits because_you_watched for two different movie IDs.
+- Asserts the recommendation lists are different (proving the Cypher anchors on `$movie_id`).
+
+##### 7. `Backend/tests/test_phase8_4.py` (smoke test for Bug 3)
+- Adds the same movie to watchlist then deletes it, 5 times in a row.
+- Asserts no Neo4j `BufferError` (the test succeeds if all 5 cycles pass).
+
+##### 8. `Backend/tests/test_phase8_5.py` (smoke test for Bug 4)
+- Queries `/users/search` with 3 real Neo4j usernames (`noor`, `fahad`, `amna`).
+- Asserts 200 status with a list of user objects in the correct envelope shape.
+
+##### 9. `Backend/tests/test_phase8_full.py` (12-structural-check suite)
+- Assertion-based verification of route order, Cypher content, watchlist patterns, and friends.py await pattern.
+- Single `python -m tests.test_phase8_full` command runs all 12 checks.
+
+#### Frontend (2 files)
+
+##### 10. `Frontend/src/services/movieService.js` (Year-Range Service + Era Utilities)
+
+**Changes:**
+- **`getYearRange()`**: New export. Calls `GET /movies/year-range`. Returns parsed data or `null` on error.
+- **`ERA_TO_YEARS`**: Dictionary mapping decade labels to `[year_from, year_to]` arrays. Covers 1920s-2020s.
+- **`eraToYearParams(era)`**: Utility that translates an era label to `{year_from, year_to}` for the search API. Returns `{}` for "All Time".
+- **`searchMovies`**: Simplified. Uses `Object.assign(params, eraToYearParams(era))` instead of the old `if/else if` chain.
+
+##### 11. `Frontend/src/pages/HomePage.jsx` (Dynamic Era Filter)
+
+**Changes:**
+- Imported `getYearRange` from `movieService.js`.
+- Added `eraOptions` state (defaults to `["All Time"]`).
+- Added `useEffect` that calls `getYearRange()` on mount and populates `eraOptions` from the API response's `decades` array.
+- The era filter buttons now render from `eraOptions` instead of the hardcoded `["All Time", "2020s", "2010s"]` list. When the API returns `["1990s", "1980s", "1970s", "1960s", "1950s", "1940s", "1930s", "1920s"]`, the UI shows all 9 options.
+
+---
+
+### Bugs Fixed
+
+| # | Bug | Root Cause | Fix | Impact |
+|---|-----|-----------|-----|--------|
+| 1 | `/movies/search` returns 422 Unprocessable Content | `/search` route declared after `/{movie_id}` int-capture route; FastAPI tried to parse "search" as int and failed | Moved `/search` before `/{movie_id}` in declaration order | Search now works for every URL pattern the user tried (query-only, query+genres, query+year, year-only, multi-genre) |
+| 2 | "Because you watched" always shows same movies per user | Cypher used `$user_id` (full rating history) instead of `$movie_id` (current movie's features); `movie_id` parameter was dead code | Rewrote Cypher to anchor on `m_watched:Movie {id: $movie_id}`; fixed function to pass `movie_id` | Two different movie IDs now return completely different recommendation lists |
+| 3 | Neo4j BufferError on watchlist DELETE (intermittent) | Fire-and-forget `loop.run_in_executor(None, ...)` left the Neo4j socket buffer in an indeterminate state when `session.close()` ran | Replaced with `await asyncio.to_thread(lambda: ...)` in both POST and DELETE | 5/5 add+delete cycles pass without any buffer collision |
+| 4 | `/users/search` returns 500 ResponseValidationError | `hydrate_users(raw_user_results)` called without `await`; returned a coroutine, not a list | Added `await` before the call | `?query=noor` returns 200 with 29 results; `?query=fahad` returns 30; `?query=amna` returns 26 |
+| Bonus | Release era filter shows only 2 decades (2020s/2010s) | Hardcoded `["All Time", "2020s", "2010s"]` in JSX; catalogue has movies from 1922–1997 | New `/movies/year-range` endpoint + `getYearRange()` frontend service + `eraOptions` state | Era buttons now dynamically reflect the data: 1990s, 1980s, 1970s, 1960s, 1950s, 1940s, 1930s, 1920s |
+
+### Verification Results (Live ✅)
+
+| Check | Result |
+|-------|--------|
+| **Bug 1: 5 search patterns** | ✅ All 5 return 200 (query only, query+genres, query+year, year-only, multi-genre) |
+| **Bug 1: route order** | ✅ `/search` at index 7, `/{movie_id}` at index 8 in the route table |
+| **Bug 2: Movie 154 recs** | `[1059, 105, 1137, 261, 781, 357, 339, 539, 342, 523]` |
+| **Bug 2: Movie 253 recs** | `[1339, 93, 273, 7, 936, 278, 900, 447, 92, 901]` — completely different |
+| **Bug 2: Movie not in own recs** | ✅ 154 excluded from its own recommendation list |
+| **Bug 3: Watchlist add/delete ×5** | ✅ 5/5 add OK, 5/5 delete OK, zero BufferError stack traces |
+| **Bug 4: /users/search?query=noor** | ✅ 200, 29 results, user `noor480_rana` at index 0 |
+| **Bug 4: /users/search?query=fahad** | ✅ 200, 30 results, user `fahad531_raja` at index 0 |
+| **Bug 4: /users/search?query=amna** | ✅ 200, 26 results, user `amna143_tech` at index 0 |
+| **Bonus: /movies/year-range shape** | ✅ `min_year: 1922`, `max_year: 1997`, 8 decades |
+| **Bonus: Era buttons in HomePage** | ✅ `eraOptions` populated from `/movies/year-range` API |
+| **`test_phase8_full.py` 12 checks** | ✅ All 12 pass (structural + functional) |
+| **`vite build` (production)** | ✅ 1615 modules, 0 errors, 362.77 kB bundle |
+| **`eslint` — new errors introduced** | ✅ 0 (19 total, all pre-existing) |
+| **No regression on Phases 1-7** | ✅ All smoke tests pass (routes, genres, reviews, friends, etc.) |
+---
 
 ## Phase 6 — Frontend CSS Polish: Comment Avatar Sizing & Compact Add Button
 

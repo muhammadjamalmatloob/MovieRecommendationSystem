@@ -86,10 +86,17 @@ async def add_to_watchlist(
     db.add(new_watchlist)
     db.commit()
 
-    # Mirror: Neo4j (non-blocking, best-effort — PostgreSQL is source of truth)
+    # Mirror: Neo4j (best-effort — PostgreSQL is source of truth).
+    # Use `await asyncio.to_thread(...)` (NOT fire-and-forget
+    # `loop.run_in_executor(...)`) so the worker thread completes
+    # before the request returns. Fire-and-forget leaves the Neo4j
+    # driver socket open in the background; when the dependency's
+    # `finally: session.close()` runs, it tries to drain the buffer
+    # while the worker is still writing — producing the
+    # `BufferError: Existing exports of data: object cannot be re-sized`
+    # stack trace the user saw in the logs.
     try:
-        loop = asyncio.get_event_loop()
-        loop.run_in_executor(None, lambda: neo4j_db.run(
+        await asyncio.to_thread(lambda: neo4j_db.run(
             """
             MATCH (u:User {id: $uid})
             MATCH (m:Movie {id: $mid})
@@ -126,10 +133,11 @@ async def remove_from_watchlist(
     db.delete(existing)
     db.commit()
 
-    # Mirror: Neo4j (non-blocking, best-effort — PostgreSQL is source of truth)
+    # Mirror: Neo4j (best-effort — PostgreSQL is source of truth).
+    # See the comment in add_to_watchlist for why we use
+    # `await asyncio.to_thread` instead of `loop.run_in_executor`.
     try:
-        loop = asyncio.get_event_loop()
-        loop.run_in_executor(None, lambda: neo4j_db.run(
+        await asyncio.to_thread(lambda: neo4j_db.run(
             """
             MATCH (u:User {id: $uid})-[w:WANT_TO_WATCH]->(m:Movie {id: $mid})
             DELETE w

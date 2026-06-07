@@ -140,6 +140,75 @@ ORDER BY score DESC
 LIMIT $limit
 """
 
+CYPHER_SIMILAR_TO_THIS = """
+// 1. Anchor the recommendation on the SPECIFIC movie the user is currently
+//    viewing. Features of THIS movie (genres, keywords, actors, director)
+//    become the input set for Jaccard similarity. Using $movie_id here is
+//    what makes the recommendations differ per movie page.
+//
+//    The previous implementation used the user's full rating history
+//    instead, which produced the SAME recommendations for every movie
+//    page because the input feature set was constant per user.
+MATCH (m_watched:Movie {id: $movie_id})
+MATCH (m_watched)-[:HAS_GENRE|HAS_KEYWORD|ACTED_IN|DIRECTED]-(feature)
+WITH m_watched,
+     COLLECT(DISTINCT id(feature)) AS input_features,
+     COUNT(DISTINCT feature)       AS input_feature_count
+
+// 2. Optionally exclude movies the user has already rated. The OPTIONAL
+//    MATCH + WHERE pattern handles the case where the user has no
+//    RATED relationships (e.g. new user) without an explicit null check.
+OPTIONAL MATCH (u:User {id: $user_id})-[ur:RATED]->(m_already)
+WITH m_watched, input_features, input_feature_count, COLLECT(id(m_already)) AS user_watched_node_ids
+
+// 3. Find candidate movies that share at least one feature with the anchor
+MATCH (feature2)-[:HAS_GENRE|HAS_KEYWORD|ACTED_IN|DIRECTED]-(m2:Movie)
+WHERE feature2 IS NOT NULL
+  AND id(m2) <> id(m_watched)              // don't recommend the anchor itself
+  AND (size(user_watched_node_ids) = 0 OR NOT id(m2) IN user_watched_node_ids)
+WITH m2, input_features, input_feature_count,
+     COLLECT(DISTINCT id(feature2)) AS m2_features,
+     COUNT(DISTINCT feature2)       AS m2_feature_count
+
+// 4. Jaccard similarity: |A ∩ B| / |A ∪ B|
+WITH m2, m2_features, m2_feature_count, input_features, input_feature_count,
+     [x IN m2_features WHERE x IN input_features] AS intersection
+WITH m2, SIZE(intersection) AS intersection_count,
+     (input_feature_count + m2_feature_count - SIZE(intersection)) AS union_count
+
+WITH m2, toFloat(intersection_count) / union_count AS jaccard_index
+WHERE jaccard_index > 0
+
+RETURN m2.id AS movie_id, m2.title AS title, jaccard_index AS score
+ORDER BY score DESC
+LIMIT $limit
+"""
+
+CYPHER_TRENDING = """
+MATCH (m:Movie)
+OPTIONAL MATCH (u:User)-[r:RATED]->(m)
+WHERE r.timestamp IS NOT NULL
+  AND datetime(r.timestamp) > datetime() - duration({days: 30})
+WITH m, 
+     COUNT(r) AS recent_ratings, 
+     COALESCE(AVG(r.stars), 0) AS avg_stars
+
+// Calculate a trending score, falling back to a fraction of the movie's global metrics if recent activity is 0
+WITH m, recent_ratings, avg_stars,
+     CASE 
+       WHEN recent_ratings > 0 THEN (recent_ratings * avg_stars)
+       ELSE COALESCE(m.avg_rating, 0) * 0.1 + COALESCE(m.ratings_count, 0) * 0.01
+     END AS trending_score
+
+RETURN m.id AS movie_id, 
+       m.title AS title, 
+       recent_ratings, 
+       avg_stars
+ORDER BY trending_score DESC, avg_stars DESC, m.id ASC
+LIMIT $limit
+"""
+
+
 CYPHER_BECAUSE_YOU_WATCHED = """
 // 1. Get all base movies the user has already rated highly (surrogate for history)
 MATCH (u:User {id: $user_id})-[r:RATED]->(m_watched:Movie)
@@ -172,29 +241,6 @@ ORDER BY score DESC
 LIMIT $limit
 """
 
-CYPHER_TRENDING = """
-MATCH (m:Movie)
-OPTIONAL MATCH (u:User)-[r:RATED]->(m)
-WHERE r.timestamp IS NOT NULL
-  AND datetime(r.timestamp) > datetime() - duration({days: 30})
-WITH m, 
-     COUNT(r) AS recent_ratings, 
-     COALESCE(AVG(r.stars), 0) AS avg_stars
-
-// Calculate a trending score, falling back to a fraction of the movie's global metrics if recent activity is 0
-WITH m, recent_ratings, avg_stars,
-     CASE 
-       WHEN recent_ratings > 0 THEN (recent_ratings * avg_stars)
-       ELSE COALESCE(m.avg_rating, 0) * 0.1 + COALESCE(m.ratings_count, 0) * 0.01
-     END AS trending_score
-
-RETURN m.id AS movie_id, 
-       m.title AS title, 
-       recent_ratings, 
-       avg_stars
-ORDER BY trending_score DESC, avg_stars DESC, m.id ASC
-LIMIT $limit
-"""
 
 
 def _exec_neo4j_sync(neo4j_db: Neo4jSession, cypher: str, **params) -> List[dict]:
@@ -231,7 +277,8 @@ async def get_because_you_watched(user_id: int, movie_id: int, neo4j_db: Neo4jSe
         return []
     try:
         return await asyncio.to_thread(
-            _exec_neo4j_sync, neo4j_db, CYPHER_BECAUSE_YOU_WATCHED, user_id=user_id, limit=limit
+            _exec_neo4j_sync, neo4j_db, CYPHER_SIMILAR_TO_THIS,
+            user_id=user_id, movie_id=movie_id, limit=limit
         )
     except Exception as e:
         print(f"[recommendation] get_because_you_watched failed: {e}")
