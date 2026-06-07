@@ -76,6 +76,38 @@ async def because_you_watched_feed(
     return await hydrate_movies(raw)
 
 
+@router.get("/genres", response_model=List[str], status_code=status.HTTP_200_OK)
+async def list_all_genres(db: db_dependency):
+    """
+    Catalog endpoint. Returns every distinct genre name from the genres table,
+    alphabetically sorted. Used by the frontend Search filters.
+    """
+    def _q():
+        return [row.name for row in db.query(Genres.name).order_by(Genres.name).all()]
+    return await asyncio.to_thread(_q)
+
+
+@router.get("/{movie_id}", response_model=List[dict], status_code=status.HTTP_200_OK)
+async def get_movie_by_id(
+    movie_id: int,
+    current_user: user_dependency,
+    db: db_dependency,
+    neo4j_db: neo4j_dependency
+):
+    """
+    Direct movie lookup by id. Returns the same hydrate_movies envelope shape
+    ({movie: {...}, score: 0}) as the feed endpoints so the frontend can
+    consume it through mapMovieFromApi with no special casing.
+    """
+    def _load_movie():
+        return db.query(Movies).filter(Movies.id == movie_id).first()
+
+    movie = await asyncio.to_thread(_load_movie)
+    if not movie:
+        raise HTTPException(status_code=404, detail="Movie not found.")
+    return await hydrate_movies([{"movie_id": movie_id, "score": 0}])
+
+
 @router.post("/{movie_id}/rate", status_code=status.HTTP_200_OK)
 async def rate_movie(
     movie_id: int,
@@ -130,42 +162,76 @@ async def _neo4j(fn, timeout: float = 3.0):
 
 @router.get("/search", response_model=List[dict], status_code=status.HTTP_200_OK)
 async def search_movies(
-    query: str = Query(..., min_length=1, description="Search term for title, genre, or keyword"),
-    neo4j_db: neo4j_dependency = None
+    query: str | None = Query(None, description="Search term for title, genre, or keyword"),
+    genres: str | None = Query(None, description="Comma-separated genre names (e.g. 'Drama,Sci-Fi')"),
+    year_from: int | None = Query(None, ge=1900, le=2100),
+    year_to:   int | None = Query(None, ge=1900, le=2100),
+    neo4j_db: neo4j_dependency = None,
+    limit: int = 40
 ):
     """
-    Search movies based on partial string matching against titles, 
-    genres, or metadata keywords stored within Neo4j.
+    Three-step search pipeline:
+      A. Neo4j (text): if `query` is provided, find candidate movie_ids by
+         matching title/genre/keyword via case-insensitive regex.
+      B. PostgreSQL (filter): narrow candidates by year range and/or genre
+         membership. If `query` was empty, start from every movie.
+      C. Hydration: pass filtered ids into hydrate_movies for the standard
+         envelope shape (now including real genres from Phase 1.1).
     """
-    if not query.strip():
-        return []
+    has_text = bool(query and query.strip())
+    genre_list = [g.strip() for g in (genres or "").split(",") if g.strip()]
 
-    # Case-insensitive regex matching across movie attributes and related graph tags
-    cypher = """
-    MATCH (m:Movie)
-    OPTIONAL MATCH (m)-[:HAS_GENRE]->(g:Genre)
-    OPTIONAL MATCH (m)-[:HAS_KEYWORD]->(k:Keyword)
-    WHERE m.title =~ $regex 
-       OR g.name =~ $regex 
-       OR k.name =~ $regex
-    RETURN DISTINCT m.id AS movie_id
-    LIMIT 40
-    """
-    
-    # Prepping case-insensitive SQL-like wildcards into a safe regular expression format
-    regex_pattern = f"(?i).*{re.escape(query.strip())}.*"
-    
+    candidate_ids: List[int] = []
+
+    if has_text:
+        cypher = """
+        MATCH (m:Movie)
+        OPTIONAL MATCH (m)-[:HAS_GENRE]->(g:Genre)
+        OPTIONAL MATCH (m)-[:HAS_KEYWORD]->(k:Keyword)
+        WHERE m.title =~ $regex
+           OR g.name =~ $regex
+           OR k.name =~ $regex
+        RETURN DISTINCT m.id AS movie_id
+        LIMIT 60
+        """
+        regex_pattern = f"(?i).*{re.escape(query.strip())}.*"
+        try:
+            records = await _neo4j(lambda: list(neo4j_db.run(cypher, regex=regex_pattern)))
+        except Exception as e:
+            raise HTTPException(status_code=503, detail=f"Neo4j search failed: {e}")
+        candidate_ids = [r["movie_id"] for r in records if r.get("movie_id") is not None]
+
+        # If user typed text but nothing matched in the graph, return empty
+        # (don't fall through to global scan — that would ignore the text intent).
+        if not candidate_ids:
+            return []
+
+    def _filter_ids():
+        from datetime import date
+        q = db.query(Movies.id)
+        if candidate_ids:
+            q = q.filter(Movies.id.in_(candidate_ids))
+        if year_from is not None:
+            q = q.filter(Movies.release_date >= date(year_from, 1, 1))
+        if year_to is not None:
+            q = q.filter(Movies.release_date <= date(year_to, 12, 31))
+        if genre_list:
+            q = (
+                q.join(MovieGenres, MovieGenres.movie_id == Movies.id)
+                 .join(Genres,        Genres.id == MovieGenres.genre_id)
+                 .filter(Genres.name.in_(genre_list))
+                 .distinct()
+            )
+        q = q.order_by(Movies.id.asc()).limit(limit)
+        return [row.id for row in q.all()]
+
+    db = SessionLocal()
     try:
-        records = await _neo4j(lambda: list(neo4j_db.run(cypher, regex=regex_pattern)))
-    except Exception as e:
-        raise HTTPException(status_code=503, detail=f"Neo4j search failed: {e}")
+        filtered_ids = await asyncio.to_thread(_filter_ids)
+    finally:
+        db.close()
 
-    # Map out target raw structures for your hydration module
-    raw_movie_results = [{"movie_id": r["movie_id"]} for r in records if r["movie_id"] is not None]
-    
-    if not raw_movie_results:
+    if not filtered_ids:
         return []
 
-    # Using the exact hydration service function from services/recommendation.py
-    hydrated_movies = hydrate_movies(raw_movie_results)
-    return hydrated_movies
+    return await hydrate_movies([{"movie_id": mid, "score": 0} for mid in filtered_ids])

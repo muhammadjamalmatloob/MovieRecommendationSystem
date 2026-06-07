@@ -3,7 +3,7 @@ from typing import List, Dict, Optional
 from neo4j import Session as Neo4jSession
 
 from database.pgsql_database import SessionLocal
-from models.pgsql_models import Movies, Users
+from models.pgsql_models import Movies, Users, Genres, MovieGenres
 
 CYPHER_FRIEND_RECOMMENDATIONS = """
 MATCH (u:User {id: $user_id})
@@ -259,10 +259,22 @@ def _hydrate_movies_sync(raw_results: List[dict], extra_field: Optional[str] = N
     db = SessionLocal()
     try:
         rows = db.query(Movies).filter(Movies.id.in_(movie_ids)).all()
+        # Single bulk query to fetch genres for all candidate movies.
+        # movie_genres.movie_id is indexed; this stays sub-millisecond for ~40 rows.
+        genre_rows = (
+            db.query(MovieGenres.movie_id, Genres.name)
+            .join(Genres, Genres.id == MovieGenres.genre_id)
+            .filter(MovieGenres.movie_id.in_(movie_ids))
+            .all()
+        )
     finally:
         db.close()
 
-    movie_map = {m.id: _serialize_movie(m) for m in rows}
+    genres_map: Dict[int, List[str]] = {}
+    for mid, gname in genre_rows:
+        genres_map.setdefault(mid, []).append(gname)
+
+    movie_map = {m.id: _serialize_movie(m, genres_map) for m in rows}
     hydrated = []
     for raw in raw_results:
         mid = raw.get("movie_id")
@@ -284,7 +296,7 @@ def _hydrate_movies_sync(raw_results: List[dict], extra_field: Optional[str] = N
     return hydrated
 
 
-def _serialize_movie(m: Movies) -> dict:
+def _serialize_movie(m: Movies, genres_map: Optional[Dict[int, List[str]]] = None) -> dict:
     return {
         "id": m.id,
         "imdb_id": m.imdb_id,
@@ -304,6 +316,7 @@ def _serialize_movie(m: Movies) -> dict:
         "writers": m.writers,
         "actors": m.actors,
         "studios": m.studios,
+        "genres": (genres_map or {}).get(m.id, []),
     }
 
 
