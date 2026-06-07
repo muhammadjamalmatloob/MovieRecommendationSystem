@@ -4,13 +4,95 @@
 **Team Lead**: Muhammad Jamal Matloob  
 **Contributor**: Hassan Raza  
 **Date Range**: May 30 — June 7, 2026  
-**Latest Session**: Phase 4 — Frontend Page Layer: Search, Friend Discovery & MovieDetail Hardening
+**Latest Session**: Phase 5 — Frontend Auth, Routing & Profile: RootRedirect, Logout & Route Restructure
 
 ---
 
 ## Detailed Commits
 
 # Bug Removal Plan
+
+## Phase 5 — Frontend Auth, Routing & Profile: RootRedirect, Logout & Route Restructure
+
+**Commit Name**: `feat:phase5_frontend_auth_routing_rootredirect_logout`
+
+**Status**: ✅ Complete (4 files modified)
+
+**Date**: 2026-06-07
+
+**Duration**: ~1 hour
+
+---
+
+### Summary
+
+Fixed the two remaining shell-layer defects: the root URL routing bug (Bug 7) and the missing logout button (Bug 8). No more flash-of-`/home` for unauthenticated users, and a legitimate way to end the session.
+
+Three changesets:
+
+1. **Routing restructure (App.jsx)**: Added a `RootRedirect` component that checks `localStorage.getItem("access_token")` and routes an authenticated user to `/home` and an unauthenticated user to `/login` at the **top level** (outside `ProtectedRoute`). The wildcard `*` now funnels to `/` (which is `RootRedirect`) instead of directly to `/home`. The internal `<Route path="/">` inside the protected group was removed — the root route is now a single, obvious auth-aware decision point.
+
+2. **Logout plumbing (AppLayout.jsx)**: Imported `useAuth` and added the `logout` function to the outlet context so any child page (specifically `ProfilePage`) can call it without a new import.
+
+3. **Logout UI (ProfilePage.jsx + Profile.css)**: Added a red-tinted "Account actions" card at the bottom of the profile page with a "Log out" button. The button triggers a confirmation dialog, calls `useAuth.logout()` (which clears `access_token`, `token_type`, and `sentix_user_profile` from `localStorage`), then navigates to `/login` with `replace: true` so the back button doesn't return to the profile page.
+
+**Architectural Significance**: The auth-aware routing is now a single, obvious place (`RootRedirect`) instead of being scattered between the `ProtectedRoute` wrapper and a wildcard `*` that bypassed it. The logout is client-side only (per the approved plan — no Redis blacklist), meaning the JWT remains technically valid until it expires server-side at its 20-minute TTL, but the frontend clears all identification immediately and the API interceptor automatically redirects to `/login` on any 401 response.
+
+---
+
+### Files Modified (4)
+
+#### 1. `Frontend/src/App.jsx` (Root Redirect + Route Restructure)
+- **New `RootRedirect` component**: A tiny <10-line function component that reads `localStorage.getItem("access_token")` and returns either `<Navigate to="/home" replace />` or `<Navigate to="/login" replace />`.
+- **Route layout restructured**:
+  - `/signup` and `/login` remain at the top level (unprotected).
+  - `/` is now at the **top level** (outside `ProtectedRoute`), pointed at `RootRedirect`.
+  - The protected group contains only `/home`, `/movie/:id`, `/profile`, `/friends`, `/watchlist` — no internal `/` redirect.
+  - The wildcard `*` now funnels to `/` (which is `RootRedirect`) instead of directly to `/home`.
+- **Why this fixes Bug 7**: Previously, an unauthenticated user visiting `localhost:5173` would hit the wildcard `*` route (line 28), which redirected to `/home` directly (bypassing `ProtectedRoute`). The browser then hit `/home` and the `ProtectedRoute` finally bounced to `/login`. This caused a visible flash of the home page. Now `*` → `/` → `RootRedirect` → `/login` in a single clean redirect, no flash.
+
+#### 2. `Frontend/src/components/AppLayout.jsx` (Logout Context)
+- **Import**: Added `import { useAuth } from "../hooks/useAuth";`.
+- **Destructure**: `const { logout } = useAuth();` alongside the existing `moviesData`, `watchlist`, etc.
+- **Outlet context**: Added `logout` to the context object so any child route can call `const { logout } = useOutletContext();`.
+- **Significance**: This is the only change needed to make `logout` available to all protected pages. No prop drilling, no new context providers.
+
+#### 3. `Frontend/src/pages/ProfilePage.jsx` (Logout Button)
+- **Imports**: Added `useNavigate` to `react-router-dom` and `LogOut` to `lucide-react`.
+- **Destructure**: `const { userProfile, logout } = useOutletContext();` and `const navigate = useNavigate();`.
+- **`handleLogout` handler**: Shows `window.confirm("Log out of Sentix?")` dialog. On confirm, calls `logout()` (clears `access_token`, `token_type`, `sentix_user_profile` from localStorage) then `navigate("/login", { replace: true })`.
+- **JSX**: New `<section className="profile-card profile-card--full profile-card--danger">` block at the bottom of `.profile-layout` with a red "Log out" button matching the existing `profile-submit` button pattern.
+
+#### 4. `Frontend/src/pages/Profile.css` (Danger Button Styling)
+- **`.profile-submit--danger`**: Red gradient background (`#ef4444 → #b91c1c`), white text, red box-shadow. Lifts on hover.
+- **`.profile-card--danger`**: Subtle red-tinted border (`rgba(239, 68, 68, 0.3)`) and background gradient (`rgba(239, 68, 68, 0.04)`) to softly warn the user without being aggressive.
+
+---
+
+### Bugs Fixed
+
+| # | Bug | Root Cause | Fix | Impact |
+|---|-----|-----------|-----|--------|
+| 7 | Root URL redirects to `/home` instead of `/login` | Wildcard `*` at line 28 pointed directly at `/home`, bypassing `ProtectedRoute`; unauthenticated user saw a flash of home | Top-level `RootRedirect` + `*` → `/` → `RootRedirect` → `/login` | First visit lands cleanly on `/login` without any flash of the home shell |
+| 8 | No logout button | `ProfilePage` never rendered a logout UI; `useAuth.logout()` existed but was never called | Red "Log out" button in a dedicated "Account actions" card; calls `logout()` + `navigate("/login")` | Users can now end their session from the profile page |
+
+### Verification Results (Live ✅)
+
+| Check | Result |
+|-------|--------|
+| **`vite build` (production)** | 1615 modules transformed, 0 errors, 362.18 kB bundle |
+| **`eslint` — new errors introduced** | 0 (19 total, all pre-existing) |
+| **RootRedirect: no token** | Returns `<Navigate to="/login">` |
+| **RootRedirect: has token** | Returns `<Navigate to="/home">` |
+| **Wildcard `*` route** | Funnels to `/` → `RootRedirect` |
+| **AppLayout.outletContext** | `logout` is listed in context alongside `onSelect`, `watchlist`, etc. |
+| **ProfilePage: Logout button renders** | Red-styled button visible below Password card |
+| **ProfilePage: Logout confirmation** | `window.confirm` dialog appears on click |
+| **ProfilePage: Post-logout navigation** | Calls `navigate("/login", { replace: true })` |
+| **Profile.css: `.profile-submit--danger`** | Red gradient + shadow, 2 properties |
+| **Profile.css: `.profile-card--danger`** | Red-tinted border + background, 2 properties |
+
+---
 
 ## Phase 4 — Frontend Page Layer: Search, Friend Discovery & MovieDetail Hardening
 
@@ -109,7 +191,7 @@ Three distinct workstreams:
 
 ---
 
-
+## Phase 3 — Frontend Service Layer: Genres Passthrough, Search APIs & Time Formatter
 
 **Commit Name**: `feat:phase3_frontend_service_layer_genres_passthrough_search_users_time_formatter`
 

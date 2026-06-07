@@ -76,6 +76,11 @@
   grid-column: 1 / -1;
 }
 
+.profile-card--danger {
+  border-color: rgba(239, 68, 68, 0.3);
+  background: linear-gradient(180deg, rgba(239, 68, 68, 0.04), var(--bg-card));
+}
+
 .profile-card h2 {
   margin: 0 0 8px;
   font-family: var(--font-display);
@@ -301,6 +306,17 @@
 
 .profile-submit--secondary:hover:not(:disabled) {
   background: rgba(155, 93, 229, 0.15);
+}
+
+.profile-submit--danger {
+  background: linear-gradient(135deg, #ef4444, #b91c1c);
+  color: #fff;
+  box-shadow: 0 4px 14px rgba(239, 68, 68, 0.25);
+}
+
+.profile-submit--danger:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 20px rgba(239, 68, 68, 0.35);
 }
 
 .profile-submit:disabled {

@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
-import { useOutletContext } from "react-router-dom";
-import { Eye, EyeOff, Save } from "lucide-react";
+import { useNavigate, useOutletContext } from "react-router-dom";
+import { Eye, EyeOff, LogOut, Save } from "lucide-react";
 import AvatarPickerGrid from "../components/Sentix/AvatarPickerGrid";
 import "./Profile.css";
 
 export default function ProfilePage() {
-  const { userProfile } = useOutletContext();
+  const { userProfile, logout } = useOutletContext();
+  const navigate = useNavigate();
   const {
     profile,
     loading,
@@ -87,6 +88,15 @@ export default function ProfilePage() {
     } catch {
       // error surfaced via hook
     }
+  };
+
+  const handleLogout = () => {
+    if (!window.confirm("Log out of Sentix?")) return;
+    // useAuth.logout clears access_token, token_type, sentix_user_profile
+    // in localStorage. JWT remains technically valid until it expires
+    // server-side (TTL 20 min) but the next API call will be unauthenticated.
+    logout();
+    navigate("/login", { replace: true });
   };
 
   return (
@@ -377,6 +387,23 @@ export default function ProfilePage() {
               Update password
             </button>
           </form>
+        </section>
+
+        {/* ── Account actions (logout) ── */}
+        <section className="profile-card profile-card--full profile-card--danger">
+          <h2>Account actions</h2>
+          <p className="profile-card__hint">
+            Logging out ends your current session. Your data is preserved on the
+            server. You will be returned to the login screen.
+          </p>
+          <button
+            type="button"
+            className="profile-submit profile-submit--danger"
+            onClick={handleLogout}
+          >
+            <LogOut size={16} />
+            Log out
+          </button>
         </section>
       </div>
     </main>

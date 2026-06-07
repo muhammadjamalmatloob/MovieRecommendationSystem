@@ -5,12 +5,14 @@ import Footer from "./Sentix/Footer";
 import { useMovies } from "../hooks/useMovies";
 import { useWatchlist } from "../hooks/useWatchlist";
 import { useUserProfile } from "../hooks/useUserProfile";
+import { useAuth } from "../hooks/useAuth";
 
 export default function AppLayout() {
   const navigate = useNavigate();
   const moviesData = useMovies();
   const watchlist = useWatchlist();
   const userProfile = useUserProfile();
+  const { logout } = useAuth();
 
   const allMovies = useMemo(() => {
     const seen = new Set();
@@ -35,6 +37,7 @@ export default function AppLayout() {
     userProfile,
     allMovies,
     onSelect,
+    logout,
   };
 
   return (
