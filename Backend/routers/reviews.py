@@ -128,6 +128,15 @@ async def create_movie_review(
 
     reviewer = await asyncio.to_thread(_load_reviewer)
 
+    try:
+        user_rating_record = await _neo4j(lambda: neo4j_db.run(
+            "MATCH (u:User {id: $user_id})-[r:RATED]->(m:Movie {id: $movie_id}) RETURN r.stars AS stars",
+            user_id=user["id"], movie_id=review_in.movie_id
+        ).single())
+        user_rating = user_rating_record["stars"] if user_rating_record else None
+    except Exception:
+        user_rating = None
+
     return {
         "message": "Review recorded successfully",
         "review": {
@@ -138,6 +147,7 @@ async def create_movie_review(
             "movie_id": review_in.movie_id,
             "review_text": review_in.review_text,
             "sentiment_result": sentiment_flag,
+            "user_rating": user_rating,
             "likes_count": 0,
             "created_at": now.isoformat()
         }
@@ -299,6 +309,20 @@ async def get_movie_reviews(
         except Exception:
             pass
 
+    user_ratings = {}
+    if user_ids:
+        try:
+            rating_records = await _neo4j(lambda: list(neo4j_db.run(
+                "MATCH (u:User)-[r:RATED]->(m:Movie {id: $movie_id}) "
+                "WHERE u.id IN $user_ids "
+                "RETURN u.id AS user_id, r.stars AS stars",
+                movie_id=movie_id,
+                user_ids=user_ids
+            )))
+            user_ratings = {rec["user_id"]: rec["stars"] for rec in rating_records}
+        except Exception:
+            pass
+
     reviews = []
     for doc in docs:
         uid = doc.get("user_id", 0)
@@ -315,6 +339,7 @@ async def get_movie_reviews(
             "user_avatar": user_info["user_avatar"],
             "review_text": doc.get("review_text", ""),
             "sentiment_result": sent_val,
+            "user_rating": user_ratings.get(uid),
             "likes_count": doc.get("likes_count", 0),
             "sentiment_label": "Positive" if sent_val == 1 else "Negative",
             "created_at": created_iso,

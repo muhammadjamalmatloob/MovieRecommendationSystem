@@ -77,7 +77,7 @@ export default function MovieDetailPage() {
                 ? r.user_avatar
                 : avatarUrlFromName(r.user_avatar))
             : FALLBACK_AVATAR(r.user_id),
-          rating: r.sentiment_result === 1 ? 5 : 1,
+          rating: r.user_rating || (r.sentiment_result === 1 ? 5 : 1),
           tone: r.sentiment_result === 1 ? "positive" : "negative",
           date: formatReviewDate(r.created_at),
           text: r.review_text,
@@ -216,7 +216,7 @@ export default function MovieDetailPage() {
         user_id: apiReview.user_id,
         name: apiReview.username || profile?.username || "You",
         avatar: resolvedAvatar,
-        rating: apiReview.sentiment_result === 1 ? 5 : 1,
+        rating: apiReview.user_rating || rating || (apiReview.sentiment_result === 1 ? 5 : 1),
         tone: apiReview.sentiment_result === 1 ? "positive" : "negative",
         date: formatReviewDate(apiReview.created_at),
         text: apiReview.review_text,

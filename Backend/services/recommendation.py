@@ -44,38 +44,41 @@ LIMIT $limit
 """
 
 CYPHER_FOR_YOU = """
-// Strategy 1: User-Based Collaborative Filtering (Primary)
-OPTIONAL MATCH (u:User {id: $user_id})-[my_r:RATED]->(m:Movie)
-WHERE my_r.stars >= 4
-OPTIONAL MATCH (similar_user:User)-[sim_r:RATED]->(m)
-WHERE sim_r.stars >= 4 AND similar_user <> u AND u IS NOT NULL
+WITH $user_id AS uid
+OPTIONAL MATCH (u:User {id: uid})
 
-WITH u, similar_user, COUNT(m) AS similarity_score
-WHERE similar_user IS NOT NULL
-ORDER BY similarity_score DESC
-LIMIT 10
+CALL {
+    WITH u
+    OPTIONAL MATCH (u)-[my_r:RATED]->(m:Movie)<-[sim_r:RATED]-(similar_user:User)
+    WHERE my_r.stars >= 4 AND sim_r.stars >= 4 AND similar_user <> u
+    
+    WITH u, similar_user, COUNT(m) AS similarity_score
+    WHERE similar_user IS NOT NULL
+    ORDER BY similarity_score DESC
+    LIMIT 10
+    
+    OPTIONAL MATCH (similar_user)-[rec_r:RATED]->(rec:Movie)
+    WHERE rec_r.stars >= 4 AND (u IS NULL OR NOT (u)-[:RATED]->(rec)) AND rec IS NOT NULL
+    
+    WITH rec, SUM(similarity_score) AS score
+    WHERE rec IS NOT NULL
+    RETURN collect({movie_id: rec.id, title: rec.title, score: score}) AS primary_recs
+}
 
-OPTIONAL MATCH (similar_user)-[rec_r:RATED]->(rec:Movie)
-WHERE rec_r.stars >= 4 AND NOT (u)-[:RATED]->(rec) AND rec IS NOT NULL
+CALL {
+    WITH u
+    OPTIONAL MATCH (global_m:Movie)
+    WHERE global_m IS NOT NULL 
+      AND (u IS NULL OR NOT (u)-[:RATED]->(global_m)) 
+      AND coalesce(global_m.avg_rating, 0) >= 4.0
+    WITH global_m
+    WHERE global_m IS NOT NULL
+    ORDER BY global_m.ratings_count DESC, global_m.avg_rating DESC
+    LIMIT case when $limit > 20 then $limit else 20 end
+    RETURN collect({movie_id: global_m.id, title: global_m.title, score: 0}) AS global_recs
+}
 
-WITH u, rec, SUM(similarity_score) AS score
-WHERE rec IS NOT NULL
-WITH u, collect({movie_id: rec.id, title: rec.title, score: score}) AS primary_recs, count(rec) as primary_count
-
-// Strategy 2: Global Fallback (Highly Rated/Trending Movies across the entire platform)
-OPTIONAL MATCH (global_m:Movie)
-WHERE NOT (u)-[:RATED]->(global_m)
-OPTIONAL MATCH (:User)-[all_r:RATED]->(global_m)
-WITH u, primary_recs, primary_count, global_m, AVG(all_r.stars) AS avg_rating, COUNT(all_r) AS review_count
-WHERE avg_rating >= 4.0 OR (global_m.avg_rating >= 4.0) // Fallback checking node property if graph edges are light
-
-ORDER BY review_count DESC, avg_rating DESC
-LIMIT case when $limit > 20 then $limit else 20 end
-
-WITH primary_recs, collect({movie_id: global_m.id, title: global_m.title, score: 0}) AS global_recs
-
-// Combine both arrays (Collaborative Filtering first, then fill rest with Global Trending)
-WITH primary_recs + global_recs AS all_recs
+WITH coalesce(primary_recs, []) + coalesce(global_recs, []) AS all_recs
 UNWIND all_recs AS r
 WITH r WHERE r.movie_id IS NOT NULL
 
@@ -85,42 +88,50 @@ LIMIT case when $limit > 20 then $limit else 20 end
 """
 
 CYPHER_FRIENDS_FEED = """
-// 1. Calculate number of unique friends
-MATCH (u:User {id: $user_id})
-OPTIONAL MATCH (u)-[:FRIENDS_WITH]-(f:User)
-WITH u, COUNT(DISTINCT f) AS friend_count
+WITH $user_id AS uid
+OPTIONAL MATCH (u:User {id: uid})
 
-// 2. Fetch recommendations from friends if any exist
-OPTIONAL MATCH (u)-[:FRIENDS_WITH]-(friend:User)-[w:WANT_TO_WATCH]->(m_friend:Movie)
-WHERE NOT (u)-[:WANT_TO_WATCH]->(m_friend) AND NOT (u)-[:RATED]->(m_friend)
-WITH u, friend_count, 
-     COLLECT(DISTINCT {
+CALL {
+    WITH u
+    OPTIONAL MATCH (u)-[:FRIENDS_WITH]-(f:User)
+    WITH COUNT(DISTINCT f) AS friend_count
+    RETURN friend_count
+}
+
+CALL {
+    WITH u
+    OPTIONAL MATCH (u)-[:FRIENDS_WITH]-(friend:User)-[w:WANT_TO_WATCH]->(m_friend:Movie)
+    WHERE m_friend IS NOT NULL AND (u IS NULL OR (NOT (u)-[:WANT_TO_WATCH]->(m_friend) AND NOT (u)-[:RATED]->(m_friend)))
+    WITH friend, m_friend
+    WHERE m_friend IS NOT NULL
+    RETURN collect({
          movie_id: m_friend.id, 
          title: m_friend.title, 
          friend_username: friend.username, 
          friend_id: friend.id, 
          score: 5.0
-     }) AS friend_recs
-     
-// 3. Fetch global trending items (Recent volume * high rating ratio) as backup pool
-OPTIONAL MATCH (u2:User)-[r:RATED]->(m_trend:Movie)
-WHERE r.timestamp IS NOT NULL AND datetime(r.timestamp) > datetime() - duration({days: 30})
-  AND NOT (u)-[:WANT_TO_WATCH]->(m_trend) AND NOT (u)-[:RATED]->(m_trend)
-WITH u, friend_count, friend_recs, m_trend, COUNT(r) AS total_watches, AVG(r.stars) AS avg_stars
-WITH u, friend_count, friend_recs, m_trend, (total_watches * avg_stars) AS trend_weight, avg_stars, total_watches
-ORDER BY trend_weight DESC
-LIMIT $limit
+    }) AS friend_recs
+}
 
-WITH friend_count, friend_recs, 
-     COLLECT({
+CALL {
+    WITH u
+    OPTIONAL MATCH (m_trend:Movie)
+    WHERE m_trend IS NOT NULL 
+      AND (u IS NULL OR (NOT (u)-[:WANT_TO_WATCH]->(m_trend) AND NOT (u)-[:RATED]->(m_trend)))
+      AND coalesce(m_trend.avg_rating, 0) >= 4.0
+    WITH m_trend
+    WHERE m_trend IS NOT NULL
+    ORDER BY m_trend.ratings_count DESC, m_trend.avg_rating DESC
+    LIMIT case when $limit > 20 then $limit else 20 end
+    RETURN collect({
          movie_id: m_trend.id, 
          title: m_trend.title, 
          friend_username: null, 
          friend_id: null, 
-         score: trend_weight
-     }) AS trending_recs
+         score: coalesce(m_trend.avg_rating, 0)
+    }) AS trending_recs
+}
 
-// 4. Evaluate Strategy based on friend thresholds (Structural logic block applied)
 WITH friend_count, friend_recs, trending_recs,
      CASE 
        WHEN friend_count = 0 THEN trending_recs
@@ -128,9 +139,8 @@ WITH friend_count, friend_recs, trending_recs,
        ELSE friend_recs
      END AS final_pool
 
-// 5. Unwind, deduplicate, and sort outputs cleanly
 UNWIND final_pool AS rec
-WITH rec WHERE rec.movie_id IS NOT NULL
+WITH rec WHERE rec IS NOT NULL AND rec.movie_id IS NOT NULL
 RETURN DISTINCT rec.movie_id AS movie_id, 
                 rec.title AS title, 
                 MAX(rec.score) AS score, 

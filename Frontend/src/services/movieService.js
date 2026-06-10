@@ -32,7 +32,7 @@ function mapMovieFromApi(raw) {
     genres: Array.isArray(m.genres) ? m.genres : [],
     backdrop: m.poster_url || "https://images.unsplash.com/photo-1536440136628-849c177e76a1?w=1600",
     poster: m.poster_url || "linear-gradient(135deg, #667eea 0%, #764ba2 100%)",
-    stars: m.avg_rating ? Math.round(m.avg_rating * 5 * 10) / 10 : 0,
+    stars: m.avg_rating ? Math.round(m.avg_rating * 10) / 10 : 0,
     trailer: getEmbedUrl(m.trailer_url),
     summary: m.overview || "",
     reviewSummary: "",
