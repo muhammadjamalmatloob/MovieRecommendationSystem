@@ -318,7 +318,7 @@ export default function MovieDetailPage() {
               <div><span className="spec-label">LANGUAGE</span><span className="spec-value">{movie?.language || "English"}</span></div>
               <div><span className="spec-label">WRITERS</span><span className="spec-value">{movie?.writers || "—"}</span></div>
               <div><span className="spec-label">DURATION</span><span className="spec-value">{movie?.duration || "—"}</span></div>
-              <div><span className="spec-label">REVIEWS</span><span className="spec-value">{movie?.review_count || 0}</span></div>
+              <div><span className="spec-label">REVIEWS</span><span className="spec-value">{loadingReviews ? "..." : counts.all}</span></div>
               <div><span className="spec-label">RATING</span><span className="spec-value">{(movie?.stars || 0).toFixed(1)} / 5</span></div>
             </div>
           </article>
